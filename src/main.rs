@@ -1,7 +1,10 @@
 mod checks;
 mod graph;
+mod indexer;
 mod json;
+mod sha256;
 mod tools;
+mod ui_journey;
 
 use std::env;
 use std::path::PathBuf;
@@ -11,6 +14,7 @@ use checks::{compute_exit_code, diff_check, run_all, spec_check};
 use graph::{extract_subgraph, format_subgraph, format_summary, load_or_build_graph, parse_nodes};
 use json::{report_json, CheckResult};
 use tools::{blast_radius, doctor_statuses, format_doctor, security_check};
+use ui_journey::{build_site, format_inspect, validate_journey};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,6 +30,9 @@ USAGE:
   adlc-gate diff-check [--base REF] [--json]
   adlc-gate blast-radius [--repo PATH] [--limit N] [--json]
   adlc-gate context [--repo PATH] [--limit N] [--file REL_PATH] [--depth N] [--cache PATH] [--refresh] [--json]
+  adlc-gate ui-journey inspect <FILE...> [--json]
+  adlc-gate ui-journey validate <JOURNEY_JSON> [--json]
+  adlc-gate ui-journey build <JOURNEY_JSON> --output <DIR> [--runtime-dir <DIR>] [--json]
   adlc-gate security [--base REF] [--json]
   adlc-gate doctor [--json]
 
@@ -266,6 +273,138 @@ fn run_cli() -> Result<i32, String> {
                     println!("{}", format_summary(&cache, cache_hit, &nodes, json_mode));
                     Ok(0)
                 }
+            }
+        }
+        "ui-journey" => {
+            let Some(action) = args.get(1).map(String::as_str) else {
+                return Err("ui-journey requires subcommand: inspect | validate | build".to_string());
+            };
+            match action {
+                "inspect" => {
+                    let mut paths = Vec::new();
+                    let mut json_mode = false;
+                    for arg in args.iter().skip(2) {
+                        if arg == "--json" {
+                            json_mode = true;
+                        } else if arg.starts_with('-') {
+                            return Err(format!("unknown flag for ui-journey inspect: {arg}"));
+                        } else {
+                            paths.push(PathBuf::from(arg));
+                        }
+                    }
+                    if paths.is_empty() {
+                        return Err("ui-journey inspect requires at least one image path".to_string());
+                    }
+                    let (code, output) = format_inspect(&paths, json_mode);
+                    println!("{output}");
+                    Ok(code)
+                }
+                "validate" => {
+                    let mut path: Option<PathBuf> = None;
+                    let mut json_mode = false;
+                    for arg in args.iter().skip(2) {
+                        if arg == "--json" {
+                            json_mode = true;
+                        } else if arg.starts_with('-') {
+                            return Err(format!("unknown flag for ui-journey validate: {arg}"));
+                        } else if path.is_none() {
+                            path = Some(PathBuf::from(arg));
+                        } else {
+                            return Err(format!("unexpected extra argument: {arg}"));
+                        }
+                    }
+                    let Some(jpath) = path else {
+                        return Err("ui-journey validate requires a journey.json path".to_string());
+                    };
+                    match validate_journey(&jpath) {
+                        Ok(v) => {
+                            if json_mode {
+                                println!(
+                                    "{{\"ok\":true,\"title\":{},\"nodes\":{},\"screens\":{},\"assets\":{}}}",
+                                    json::quote(&v.title),
+                                    v.node_count,
+                                    v.screen_count,
+                                    v.asset_files.len()
+                                );
+                            } else {
+                                println!(
+                                    "[PASS] ui-journey validate: `{}` ({} nodes, {} screens, {} assets)",
+                                    v.title,
+                                    v.node_count,
+                                    v.screen_count,
+                                    v.asset_files.len()
+                                );
+                            }
+                            Ok(0)
+                        }
+                        Err(msg) => {
+                            if json_mode {
+                                println!("{{\"ok\":false,\"error\":{}}}", json::quote(&msg));
+                            } else {
+                                eprintln!("[FAIL] ui-journey validate: {msg}");
+                            }
+                            Ok(1)
+                        }
+                    }
+                }
+                "build" => {
+                    let mut path: Option<PathBuf> = None;
+                    let mut output_dir: Option<PathBuf> = None;
+                    let mut runtime_dir: Option<PathBuf> = None;
+                    let mut json_mode = false;
+                    let mut i = 2;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--output" => output_dir = Some(PathBuf::from(next_arg(&args, &mut i, "--output")?)),
+                            "--runtime-dir" => runtime_dir = Some(PathBuf::from(next_arg(&args, &mut i, "--runtime-dir")?)),
+                            "--json" => json_mode = true,
+                            other if other.starts_with('-') => {
+                                return Err(format!("unknown flag for ui-journey build: {other}"));
+                            }
+                            other => {
+                                if path.is_none() {
+                                    path = Some(PathBuf::from(other));
+                                } else {
+                                    return Err(format!("unexpected extra argument: {other}"));
+                                }
+                            }
+                        }
+                        i += 1;
+                    }
+                    let Some(jpath) = path else {
+                        return Err("ui-journey build requires a journey.json path".to_string());
+                    };
+                    let Some(out_dir) = output_dir else {
+                        return Err("ui-journey build requires --output <dir>".to_string());
+                    };
+                    match build_site(&jpath, &out_dir, runtime_dir.as_deref()) {
+                        Ok((nodes, screens)) => {
+                            if json_mode {
+                                println!(
+                                    "{{\"ok\":true,\"output\":{},\"nodes\":{},\"screens\":{}}}",
+                                    json::quote(&out_dir.display().to_string()),
+                                    nodes,
+                                    screens
+                                );
+                            } else {
+                                println!(
+                                    "[PASS] built ui-journey site at {} ({nodes} nodes, {screens} screens)",
+                                    out_dir.display()
+                                );
+                            }
+                            Ok(0)
+                        }
+                        Err(msg) => {
+                            if json_mode {
+                                println!("{{\"ok\":false,\"error\":{}}}", json::quote(&msg));
+                            } else {
+                                eprintln!("[FAIL] ui-journey build: {msg}");
+                            }
+                            Ok(1)
+                        }
+                    }
+                }
+                other => Err(format!("unknown ui-journey subcommand: {other} (expected inspect|validate|build)")),
             }
         }
         "security" => {

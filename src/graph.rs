@@ -14,13 +14,19 @@ pub struct GraphNode {
     pub backlinks: Vec<String>,
 }
 
-// Minimal stdlib JSON value parser (just enough for index-code.py output).
+// Minimal stdlib JSON value parser shared across graph.rs and ui_journey.rs.
 #[derive(Clone, Debug)]
-enum JsonVal {
-    Other,
+pub enum JsonVal {
+    Null,
+    Bool,
+    Num(f64),
     Str(String),
     Arr(Vec<JsonVal>),
     Obj(BTreeMap<String, JsonVal>),
+}
+
+pub fn parse_json(input: &str) -> Result<JsonVal, String> {
+    Parser::new(input).parse_val()
 }
 
 struct Parser<'a> {
@@ -52,9 +58,9 @@ impl<'a> Parser<'a> {
             b'"' => self.parse_str().map(JsonVal::Str),
             b'{' => self.parse_obj(),
             b'[' => self.parse_arr(),
-            b't' => self.expect_lit(b"true", JsonVal::Other),
-            b'f' => self.expect_lit(b"false", JsonVal::Other),
-            b'n' => self.expect_lit(b"null", JsonVal::Other),
+            b't' => self.expect_lit(b"true", JsonVal::Bool),
+            b'f' => self.expect_lit(b"false", JsonVal::Bool),
+            b'n' => self.expect_lit(b"null", JsonVal::Null),
             b'-' | b'0'..=b'9' => self.parse_num(),
             other => Err(format!("unexpected JSON byte: {}", other as char)),
         }
@@ -139,10 +145,10 @@ impl<'a> Parser<'a> {
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| "invalid number".to_string())?;
-        let _ = s
+        let n = s
             .parse::<f64>()
             .map_err(|_| format!("invalid JSON number: {s}"))?;
-        Ok(JsonVal::Other)
+        Ok(JsonVal::Num(n))
     }
 
     fn parse_arr(&mut self) -> Result<JsonVal, String> {

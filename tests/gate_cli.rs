@@ -252,3 +252,79 @@ fn context_summary_and_missing_node() {
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stdout).contains("node not found"));
 }
+
+#[test]
+fn pure_rust_blast_radius_indexes_ts_and_rust_imports() {
+    let repo = TempRepo::new("rust-indexer");
+    let src = repo.path.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("api.ts"),
+        "import { runSvc } from './svc';\nexport function handleApi() { return runSvc(); }\n",
+    )
+    .unwrap();
+    fs::write(src.join("svc.ts"), "export function runSvc() { return 1; }\n").unwrap();
+
+    let out = Command::new(gate_bin())
+        .env("PATH", "/nonexistent")
+        .args(["blast-radius", "--repo", repo.path.to_str().unwrap(), "--limit", "50"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"id\":\"src/api.ts\""), "stdout: {stdout}");
+    assert!(stdout.contains("\"outgoing\":[\"src/svc.ts\"]"), "stdout: {stdout}");
+    assert!(stdout.contains("\"backlinks\":[\"src/api.ts\"]"), "stdout: {stdout}");
+    assert!(stdout.contains("handleApi"), "stdout: {stdout}");
+}
+
+#[test]
+fn ui_journey_inspect_validate_and_build_in_rust() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let example_journey = manifest_dir
+        .join("skill/ui-journey-review/assets/examples/viewer-walkthrough/journey.json");
+    let example_png = manifest_dir
+        .join("skill/ui-journey-review/assets/examples/viewer-walkthrough/assets/outline-light.png");
+
+    let insp = Command::new(gate_bin())
+        .args(["ui-journey", "inspect", example_png.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(insp.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&insp.stdout));
+    let insp_out = String::from_utf8_lossy(&insp.stdout);
+    assert!(insp_out.contains("\"format\":\"png\""), "stdout: {insp_out}");
+    assert!(insp_out.contains("\"sha256\":\""), "stdout: {insp_out}");
+
+    let val = Command::new(gate_bin())
+        .args(["ui-journey", "validate", example_journey.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(val.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&val.stdout));
+    assert!(String::from_utf8_lossy(&val.stdout).contains("\"ok\":true"));
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let out_site = std::env::temp_dir().join(format!("adlc-ui-build-{nanos}"));
+    let build = Command::new(gate_bin())
+        .args([
+            "ui-journey",
+            "build",
+            example_journey.to_str().unwrap(),
+            "--output",
+            out_site.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(build.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&build.stdout));
+    assert!(out_site.join("index.html").is_file());
+    assert!(out_site.join("journey.js").is_file());
+    assert!(out_site.join("journey.css").is_file());
+    assert!(out_site.join("journey-data.js").is_file());
+    assert!(out_site.join("mona-sans.woff2").is_file());
+    assert!(out_site.join("manifest.json").is_file());
+    let _ = fs::remove_dir_all(&out_site);
+}

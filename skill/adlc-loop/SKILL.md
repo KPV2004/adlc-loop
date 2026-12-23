@@ -8,7 +8,7 @@ description: Lightweight 6-stage ADLC/ASDLC orchestrator that drives spec, plan,
 Chain existing skills and local tools through 6 stages with **all deterministic checks and tool calls routed through `adlc-gate`** (the Rust core CLI). Do not duplicate the delegated skills.
 
 ## Pre-flight
-Run `adlc-gate doctor` once per repo/session to see available local tools (`git`, `python3`, `index-code.py`, `markitdown`, `obscura`, `cs`, `wiki.py`).
+Run `adlc-gate doctor` once per repo/session to see available local tools (`index-code` and `ui-journey` are built straight into `adlc-gate` in pure Rust; optional external tools: `markitdown`, `obscura`, `cs`, `wiki.py`).
 
 ## 6-Stage Loop
 
@@ -39,11 +39,13 @@ Follow [gate-checklist.md](references/gate-checklist.md):
    Exit `0` = pass, `1` = fail (fix root cause; never add `@ts-ignore`, `eslint-disable`, `.skip(`, or `.only(`), `2` = environment error.
 2. **Visual / Manual UX/UI Review (required for frontend / UI changes):**
    - Open a real agent browser: **Playwright MCP / Chrome DevTools MCP** for pixel-accurate CSS/auth/console checks, or **Obscura Live View** (`obscura serve --port 9222` + Herdr `mods/obscura-live` at `:9223`; copy real `.ttf`/`.ttc` fonts into `~/.config/herdr-app/data/obscura/fonts/` — symlinks are ignored).
-   - Delegate to the bundled **`ui-journey-review`** skill (`../ui-journey-review` or `~/.config/skillshare/skills/ui-journey-review`): capture `after` screenshots matching the Stage 1 baseline, exercise interactive flows and states (`default`, `hover`, `focus`, `loading`, `empty`, `error`), check keyboard navigation (`Tab`, `Shift+Tab`, `Enter`, `Esc`), and build the navigable review canvas + `REVIEW.md`:
+   - Delegate to the bundled **`ui-journey-review`** skill (`../ui-journey-review` or `~/.config/skillshare/skills/ui-journey-review`): capture `after` screenshots matching the Stage 1 baseline, exercise interactive flows and states (`default`, `hover`, `focus`, `loading`, `empty`, `error`), check keyboard navigation (`Tab`, `Shift+Tab`, `Enter`, `Esc`), and validate/build the navigable review canvas + `REVIEW.md` via the **Rust core (`adlc-gate`)**:
      ```sh
-     python3 "$UI_REVIEW_DIR/scripts/layout.py" <review>/spec.json \
-       --output <review>/journey.json --build <review>/site
+     adlc-gate ui-journey inspect <review>/assets/*.png --json
+     adlc-gate ui-journey validate <review>/journey.json
+     adlc-gate ui-journey build <review>/journey.json --output <review>/site
      ```
+     *(If authoring a shorthand spec JSON without coordinates, optional `layout.py` is still available in `ui-journey-review/scripts/`.)*
    - **STOP & REPORT** honestly if a required light/dark theme or state capture is unavailable; never fake or invert screenshots.
 3. **Security (via `adlc-gate`):**
    - Run `adlc-gate security --base origin/main --json` (invokes `cs scan --diff origin/main` if `@openai/codex-security` is installed; otherwise returns explicit `status: "skipped"`).

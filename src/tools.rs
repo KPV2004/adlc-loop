@@ -2,6 +2,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::indexer::index_repo_json;
 use crate::json::{quote, CheckResult};
 
 fn home_dir() -> Option<PathBuf> {
@@ -66,9 +67,14 @@ pub fn doctor_statuses() -> Vec<ToolStatus> {
             note: "required for blast-radius & wiki.py",
         },
         ToolStatus {
-            name: "index-code.py",
-            path: home_tool(".config/herdr-app/mods/wiki-graph/index-code.py"),
-            note: "blast-radius code graph",
+            name: "index-code",
+            path: Some(PathBuf::from("built-in (Rust)")),
+            note: "pure-Rust code graph indexer",
+        },
+        ToolStatus {
+            name: "ui-journey",
+            path: Some(PathBuf::from("built-in (Rust)")),
+            note: "pure-Rust inspect/validate/build",
         },
         ToolStatus {
             name: "markitdown",
@@ -127,33 +133,10 @@ pub fn format_doctor(statuses: &[ToolStatus], json_mode: bool) -> String {
 }
 
 pub fn blast_radius(repo: &Path, limit: u32) -> (i32, String, String) {
-    let script = match home_tool(".config/herdr-app/mods/wiki-graph/index-code.py") {
-        Some(p) => p,
-        None => {
-            return (
-                2,
-                String::new(),
-                "index-code.py not found at ~/.config/herdr-app/mods/wiki-graph/index-code.py".to_string(),
-            );
-        }
-    };
-
-    let output = match Command::new("python3")
-        .arg(&script)
-        .arg(repo)
-        .arg(limit.to_string())
-        .output()
-    {
-        Ok(o) => o,
-        Err(err) => {
-            return (2, String::new(), format!("failed to run python3 index-code.py: {err}"));
-        }
-    };
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let code = if output.status.success() { 0 } else { 2 };
-    (code, stdout, stderr)
+    match index_repo_json(repo, limit as usize) {
+        Ok(json) => (0, format!("{json}\n"), String::new()),
+        Err(err) => (2, String::new(), err),
+    }
 }
 
 pub fn security_check(base: &str) -> (i32, CheckResult) {
