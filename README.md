@@ -33,25 +33,58 @@ Agent (agy / claude / opencode / gemini)
 | **5. Review & Approval** | Fresh-context diff review vs `SPEC.md` + blast radius | `code-review-and-quality` | **Stop & ask human before merge** |
 | **6. Feedback Loop** | Record durable decisions & tighten drifted gates | `llm-wiki`, `wiki.py index && lint` | Ask before global sync |
 
-## Quick Start
+## Install
 
-### Build & Test
+### Option A: One-line script (macOS / Linux)
+
+Installs `adlc-gate` to `~/.local/bin` (from GitHub Releases when available, or builds from source if `cargo` is installed) and copies `skill/adlc-loop/` to `~/.config/skillshare/skills/adlc-loop`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KPV2004/adlc-loop/main/install.sh | sh
+```
+
+Custom paths (e.g., if you don't use `skillshare`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KPV2004/adlc-loop/main/install.sh | sh -s -- \
+  --bin-dir ~/.local/bin \
+  --skill-dir ~/.agents/skills/adlc-loop
+```
+
+### Option B: Cargo (requires Rust)
+
+```sh
+cargo install --git https://github.com/KPV2004/adlc-loop.git
+```
+
+Then copy `skill/adlc-loop/` into your agent's skill directory and verify:
+
+```sh
+adlc-gate doctor
+```
+
+### Option C: From a local clone
+
+```sh
+git clone https://github.com/KPV2004/adlc-loop.git
+cd adlc-loop
+./install.sh --from-source
+```
+
+## Build & Test
 
 ```sh
 cargo test
 cargo build --release
 ```
 
-### Install Binary
+### Releasing Prebuilt Binaries
+
+Push a version tag (matching `Cargo.toml`) to trigger GitHub Actions (`release.yml`), which builds `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-unknown-linux-gnu` archives with SHA-256 checksums:
 
 ```sh
-cp target/release/adlc-gate ~/.local/bin/adlc-gate
-adlc-gate doctor
+git tag v0.1.0 && git push origin v0.1.0
 ```
-
-### Install Skill
-
-Copy `skill/adlc-loop/` into your skill directory (for example `~/.config/skillshare/skills/adlc-loop/`) and sync to your agents (`agy`, `claude`, `opencode`, `gemini`).
 
 ## `adlc-gate` CLI Reference
 
