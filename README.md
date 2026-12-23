@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.jpg" alt="adlc-loop — 6-Stage ADLC Orchestrator powered by adlc-gate Rust Core" width="100%" />
+</p>
+
 # adlc-loop
 
 > Lightweight, full-loop **ADLC / ASDLC orchestrator skill** powered by **`adlc-gate`** — a zero-dependency Rust core CLI that enforces deterministic gates and wraps local agent tools.
