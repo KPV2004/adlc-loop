@@ -1,0 +1,9 @@
+[package]
+name = "adlc-gate"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic gate and tool-wrapper core for the adlc-loop orchestrator skill."
+
+[[bin]]
+name = "adlc-gate"
+path = "src/main.rs"

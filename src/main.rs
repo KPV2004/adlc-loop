@@ -1,0 +1,224 @@
+mod checks;
+mod json;
+mod tools;
+
+use std::env;
+use std::path::PathBuf;
+use std::process;
+
+use checks::{compute_exit_code, diff_check, run_all, spec_check};
+use json::{report_json, CheckResult};
+use tools::{blast_radius, doctor_statuses, format_doctor, security_check};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn print_help() {
+    println!(
+        "\
+adlc-gate {VERSION}
+Deterministic gate and tool-wrapper core for the adlc-loop orchestrator skill.
+
+USAGE:
+  adlc-gate run [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--json]
+  adlc-gate spec-check [--spec PATH] [--json]
+  adlc-gate diff-check [--base REF] [--json]
+  adlc-gate blast-radius [--repo PATH] [--limit N] [--json]
+  adlc-gate security [--base REF] [--json]
+  adlc-gate doctor [--json]
+
+EXIT CODES:
+  0  Pass (or explicitly skipped optional tool)
+  1  Gate failure
+  2  Usage or environment error"
+    );
+}
+
+fn print_checks(checks: &[CheckResult], exit_code: i32, json_mode: bool) {
+    let ok = exit_code == 0;
+    if json_mode {
+        println!("{}", report_json(ok, exit_code, checks));
+        return;
+    }
+
+    for c in checks {
+        let tag = match c.status {
+            "pass" => "PASS",
+            "fail" => "FAIL",
+            "skipped" => "SKIP",
+            _ => "ERR ",
+        };
+        println!("[{tag}] {}: {}", c.name, c.detail);
+        for f in &c.findings {
+            if f.line > 0 {
+                println!("       {}:{} [{}] {}", f.file, f.line, f.pattern, f.text);
+            } else {
+                println!("       {} [{}] {}", f.file, f.pattern, f.text);
+            }
+        }
+    }
+}
+
+fn next_arg(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
+    *i += 1;
+    args.get(*i)
+        .cloned()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn run_cli() -> Result<i32, String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(sub) = args.first().map(String::as_str) else {
+        print_help();
+        return Ok(2);
+    };
+
+    match sub {
+        "-h" | "--help" | "help" => {
+            print_help();
+            Ok(0)
+        }
+        "-V" | "--version" => {
+            println!("adlc-gate {VERSION}");
+            Ok(0)
+        }
+        "spec-check" => {
+            let mut spec = PathBuf::from("SPEC.md");
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--spec" => spec = PathBuf::from(next_arg(&args, &mut i, "--spec")?),
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for spec-check: {other}")),
+                }
+                i += 1;
+            }
+            let res = spec_check(&spec);
+            let checks = [res];
+            let code = compute_exit_code(&checks);
+            print_checks(&checks, code, json_mode);
+            Ok(code)
+        }
+        "diff-check" => {
+            let mut base = "HEAD".to_string();
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--base" => base = next_arg(&args, &mut i, "--base")?,
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for diff-check: {other}")),
+                }
+                i += 1;
+            }
+            let res = diff_check(&base);
+            let checks = [res];
+            let code = compute_exit_code(&checks);
+            print_checks(&checks, code, json_mode);
+            Ok(code)
+        }
+        "run" => {
+            let mut spec = PathBuf::from("SPEC.md");
+            let mut base = "HEAD".to_string();
+            let mut cmd: Option<String> = None;
+            let mut skip_diff = false;
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--spec" => spec = PathBuf::from(next_arg(&args, &mut i, "--spec")?),
+                    "--base" => base = next_arg(&args, &mut i, "--base")?,
+                    "--cmd" => cmd = Some(next_arg(&args, &mut i, "--cmd")?),
+                    "--skip-diff" => skip_diff = true,
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for run: {other}")),
+                }
+                i += 1;
+            }
+            let (code, checks) = run_all(&spec, &base, cmd.as_deref(), skip_diff);
+            print_checks(&checks, code, json_mode);
+            Ok(code)
+        }
+        "blast-radius" => {
+            let mut repo = PathBuf::from(".");
+            let mut limit: u32 = 180;
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--repo" => repo = PathBuf::from(next_arg(&args, &mut i, "--repo")?),
+                    "--limit" => {
+                        let raw = next_arg(&args, &mut i, "--limit")?;
+                        limit = raw
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --limit value: {raw}"))?;
+                    }
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for blast-radius: {other}")),
+                }
+                i += 1;
+            }
+            let (code, stdout, stderr) = blast_radius(&repo, limit);
+            if code == 0 {
+                print!("{stdout}");
+                Ok(0)
+            } else if json_mode {
+                let msg = if !stderr.trim().is_empty() {
+                    stderr.trim()
+                } else {
+                    "blast-radius failed"
+                };
+                println!(
+                    "{{\"ok\":false,\"exit_code\":{},\"error\":{}}}",
+                    code,
+                    json::quote(msg)
+                );
+                Ok(code)
+            } else {
+                eprintln!("{}", stderr.trim());
+                Ok(code)
+            }
+        }
+        "security" => {
+            let mut base = "origin/main".to_string();
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--base" => base = next_arg(&args, &mut i, "--base")?,
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for security: {other}")),
+                }
+                i += 1;
+            }
+            let (code, res) = security_check(&base);
+            print_checks(&[res], code, json_mode);
+            Ok(code)
+        }
+        "doctor" => {
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for doctor: {other}")),
+                }
+                i += 1;
+            }
+            let statuses = doctor_statuses();
+            println!("{}", format_doctor(&statuses, json_mode));
+            Ok(0)
+        }
+        other => Err(format!("unknown subcommand: {other} (run `adlc-gate --help`)")),
+    }
+}
+
+fn main() {
+    match run_cli() {
+        Ok(code) => process::exit(code),
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            process::exit(2);
+        }
+    }
+}
