@@ -1,4 +1,5 @@
 mod checks;
+mod graph;
 mod json;
 mod tools;
 
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 use std::process;
 
 use checks::{compute_exit_code, diff_check, run_all, spec_check};
+use graph::{extract_subgraph, format_subgraph, format_summary, load_or_build_graph, parse_nodes};
 use json::{report_json, CheckResult};
 use tools::{blast_radius, doctor_statuses, format_doctor, security_check};
 
@@ -23,6 +25,7 @@ USAGE:
   adlc-gate spec-check [--spec PATH] [--json]
   adlc-gate diff-check [--base REF] [--json]
   adlc-gate blast-radius [--repo PATH] [--limit N] [--json]
+  adlc-gate context [--repo PATH] [--limit N] [--file REL_PATH] [--depth N] [--cache PATH] [--refresh] [--json]
   adlc-gate security [--base REF] [--json]
   adlc-gate doctor [--json]
 
@@ -177,6 +180,92 @@ fn run_cli() -> Result<i32, String> {
             } else {
                 eprintln!("{}", stderr.trim());
                 Ok(code)
+            }
+        }
+        "context" => {
+            let mut repo = PathBuf::from(".");
+            let mut limit: u32 = 180;
+            let mut file: Option<String> = None;
+            let mut depth: usize = 1;
+            let mut cache = PathBuf::from(".adlc/code-graph.json");
+            let mut refresh = false;
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--repo" => repo = PathBuf::from(next_arg(&args, &mut i, "--repo")?),
+                    "--limit" => {
+                        let raw = next_arg(&args, &mut i, "--limit")?;
+                        limit = raw
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --limit value: {raw}"))?;
+                    }
+                    "--file" => file = Some(next_arg(&args, &mut i, "--file")?),
+                    "--depth" => {
+                        let raw = next_arg(&args, &mut i, "--depth")?;
+                        depth = raw
+                            .parse::<usize>()
+                            .map_err(|_| format!("invalid --depth value: {raw}"))?;
+                    }
+                    "--cache" => cache = PathBuf::from(next_arg(&args, &mut i, "--cache")?),
+                    "--refresh" => refresh = true,
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for context: {other}")),
+                }
+                i += 1;
+            }
+            let (raw, cache_hit) = match load_or_build_graph(&repo, limit, &cache, refresh) {
+                Ok(pair) => pair,
+                Err((code, msg)) => {
+                    if json_mode {
+                        println!(
+                            "{{\"ok\":false,\"exit_code\":{},\"error\":{}}}",
+                            code,
+                            json::quote(&msg)
+                        );
+                    } else {
+                        eprintln!("error: {msg}");
+                    }
+                    return Ok(code);
+                }
+            };
+            let nodes = match parse_nodes(&raw) {
+                Ok(n) => n,
+                Err(msg) => {
+                    if json_mode {
+                        println!("{{\"ok\":false,\"exit_code\":2,\"error\":{}}}", json::quote(&msg));
+                    } else {
+                        eprintln!("error: {msg}");
+                    }
+                    return Ok(2);
+                }
+            };
+            match file {
+                Some(target) => match extract_subgraph(&nodes, &target, depth) {
+                    Some(subset) => {
+                        println!(
+                            "{}",
+                            format_subgraph(&target, &cache, cache_hit, depth, &subset, json_mode)
+                        );
+                        Ok(0)
+                    }
+                    None => {
+                        let msg = format!("node not found in code graph: {target}");
+                        if json_mode {
+                            println!(
+                                "{{\"ok\":false,\"exit_code\":1,\"error\":{}}}",
+                                json::quote(&msg)
+                            );
+                        } else {
+                            eprintln!("error: {msg}");
+                        }
+                        Ok(1)
+                    }
+                },
+                None => {
+                    println!("{}", format_summary(&cache, cache_hit, &nodes, json_mode));
+                    Ok(0)
+                }
             }
         }
         "security" => {

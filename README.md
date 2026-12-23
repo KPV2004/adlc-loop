@@ -22,6 +22,7 @@ Agent (agy / claude / opencode / gemini)
               ├── diff-check    → git diff hygiene (suppressions, .skip, .only)
               ├── run           → spec-check + diff-check + optional --cmd
               ├── blast-radius  → wraps index-code.py code graph
+              ├── context       → caches .adlc/code-graph.json & queries BFS subgraph
               ├── security      → optional `cs scan --diff` (explicit SKIP if absent)
               └── doctor        → local tool availability report
 ```
@@ -98,6 +99,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | `adlc-gate spec-check` | `--spec PATH` `--json` | Validate `SPEC.md` exists, is non-empty, and has required headings |
 | `adlc-gate diff-check` | `--base REF` `--json` | Scan newly added `git diff` lines for suppressions & skipped/focused tests |
 | `adlc-gate blast-radius` | `--repo PATH` `--limit N` `--json` | Wrap `index-code.py` for code graph / blast radius |
+| `adlc-gate context` | `--repo PATH` `--file REL` `--depth N` `--cache PATH` `--refresh` `--json` | Cache code graph once and return BFS `read_list` subgraph for subagents |
 | `adlc-gate security` | `--base REF` `--json` | Run `cs scan --diff <base>` if installed, else report `status: "skipped"` |
 | `adlc-gate doctor` | `--json` | Check availability of local ADLC tools |
 

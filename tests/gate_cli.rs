@@ -192,3 +192,63 @@ fn doctor_reports_json_tools_list() {
     assert!(stdout.contains("\"tools\":["), "stdout: {stdout}");
     assert!(stdout.contains("\"name\":\"git\""), "stdout: {stdout}");
 }
+
+const SAMPLE_GRAPH: &str = r#"{
+  "root": "/tmp/demo",
+  "name": "demo",
+  "totalFiles": 4,
+  "nodes": [
+    {"id": "src/api.ts", "relPath": "src/api.ts", "symbols": ["handleReq"], "outgoing": ["src/svc.ts"], "backlinks": []},
+    {"id": "src/svc.ts", "relPath": "src/svc.ts", "symbols": ["runTask"], "outgoing": ["src/db.ts"], "backlinks": ["src/api.ts"]},
+    {"id": "src/db.ts", "relPath": "src/db.ts", "symbols": ["query"], "outgoing": [], "backlinks": ["src/svc.ts"]},
+    {"id": "src/unused.ts", "relPath": "src/unused.ts", "symbols": [], "outgoing": [], "backlinks": []}
+  ]
+}"#;
+
+#[test]
+fn context_reads_cached_graph_and_extracts_bfs_subgraph() {
+    let repo = TempRepo::new("context-bfs");
+    let cache = repo.path.join(".adlc/code-graph.json");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, SAMPLE_GRAPH).unwrap();
+
+    let out = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["context", "--file", "src/svc.ts", "--depth", "1", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"cache_hit\":true"), "stdout: {stdout}");
+    assert!(stdout.contains("src/api.ts"), "stdout: {stdout}");
+    assert!(stdout.contains("src/svc.ts"), "stdout: {stdout}");
+    assert!(stdout.contains("src/db.ts"), "stdout: {stdout}");
+    assert!(!stdout.contains("src/unused.ts"), "stdout: {stdout}");
+}
+
+#[test]
+fn context_summary_and_missing_node() {
+    let repo = TempRepo::new("context-summary");
+    let cache = repo.path.join(".adlc/code-graph.json");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, SAMPLE_GRAPH).unwrap();
+
+    let summary = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["context", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(summary.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&summary.stdout);
+    assert!(stdout.contains("\"total_nodes\":4"), "stdout: {stdout}");
+    assert!(stdout.contains("\"top_hubs\":["), "stdout: {stdout}");
+
+    let missing = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["context", "--file", "src/nope.ts", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("node not found"));
+}

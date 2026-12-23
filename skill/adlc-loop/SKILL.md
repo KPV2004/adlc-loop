@@ -14,7 +14,7 @@ Run `adlc-gate doctor` once per repo/session to see available local tools (`git`
 
 ### 1. Context & Spec ("No Spec, No Build")
 - Read `~/wiki/wiki/index.md` and `wiki/projects/<repo>.md` (if present).
-- Check blast radius: `adlc-gate blast-radius --repo <repo_root> --limit 180`.
+- Build/cache the code graph once: `adlc-gate context --repo <repo_root> --limit 180` (saves `.adlc/code-graph.json` and prints top hubs). Use `--refresh` only after structural file/export changes.
 - For raw docs or web pages: `~/.local/bin/markitdown <file> -o out.md` (do **not** use `2>&1` due to `onnxruntime` stderr warnings) or `~/.local/bin/obscura fetch --dump markdown`. Use Context7 MCP (`mcp.context7.com/mcp`) for version-specific library docs.
 - Delegate to `spec-driven-development` + `constraint-driven-development` to author `SPEC.md` (from [spec-template.md](references/spec-template.md)) and `CONSTRAINTS.md`.
 - Validate: `adlc-gate spec-check --spec SPEC.md`.
@@ -57,6 +57,14 @@ Follow [gate-checklist.md](references/gate-checklist.md):
   python3 ~/wiki/scripts/wiki.py index && python3 ~/wiki/scripts/wiki.py lint
   ```
   then commit the wiki changes.
+
+## Subagent & Shared Graph Protocol
+Share context by **artifact + graph subset**, never by re-reading the whole repo or forwarding long chat history:
+- **Orchestrator (main):** owns the 6 stages, user checkpoints, and is the **single writer** to `~/wiki`.
+- **Researcher (read-only):** reads `~/wiki/wiki/projects/<repo>.md` and builds `.adlc/code-graph.json` once via `adlc-gate context`.
+- **Implementer (isolated branch/worktree):** receives only `SPEC.md`, the active `PLAN.md` slice, and `adlc-gate context --file <target> --depth 1` (`read_list`).
+- **Reviewer (fresh-context, read-only):** receives only `git diff`, `SPEC.md`, and backlinks from `adlc-gate context --file <target>`.
+- Subagents return any new gotchas/decisions as a short **Durable Findings** list; the Orchestrator files them into `~/wiki` in Stage 6.
 
 ## Hard Rules
 - Never bypass `adlc-gate` exit codes or silence failures with suppressions/skipped tests.
