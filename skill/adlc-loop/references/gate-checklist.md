@@ -9,14 +9,15 @@ Every tier reports an explicit status: `PASS`, `FAIL`, or `SKIP` (never silently
 - [ ] Project `--cmd` (lint, typecheck, unit/integration tests) exits `0`.
 - [ ] `adlc-gate run` overall exit code is `0`.
 
-## 2. Visual / Manual Gate (UI changes only)
+## 2. Visual / Manual UX/UI Gate (required for frontend / UI changes)
+- [ ] Baseline (`before`) screenshots captured in Stage 1 before editing UI code.
 - [ ] Real browser opened (Playwright MCP / Chrome DevTools MCP, or Obscura Live View `:9222`/`:9223`).
 - [ ] For Thai/CJK text in Obscura: real `.ttf`/`.ttc` fonts copied into `~/.config/herdr-app/data/obscura/fonts/` (not symlinks).
-- [ ] Before and after screenshots captured at the same viewport, theme, and fixture.
+- [ ] Matching `after` screenshots captured at the same viewport, theme, and fixture.
 - [ ] Primary interactive flow exercised end-to-end; states checked (`default`, `hover`, `focus`, `loading`, `empty`, `error`).
 - [ ] Keyboard navigation checked (`Tab`, `Shift+Tab`, `Enter`, `Esc`).
 - [ ] Console errors and failed network requests checked.
-- [ ] `ui-journey-review` `REVIEW.md` records any missing light/dark theme honestly as a gap (never fabricated).
+- [ ] `ui-journey-review` canvas built (`layout.py spec.json --output journey.json --build site`) and `REVIEW.md` records any missing light/dark theme honestly as a gap (never fabricated).
 
 ## 3. Security Gate (`adlc-gate security`)
 - [ ] `adlc-gate security --base origin/main` run; report `PASS`, `FAIL`, or explicit `SKIP` (`cs` absent).

@@ -16,6 +16,7 @@ Run `adlc-gate doctor` once per repo/session to see available local tools (`git`
 - Read `~/wiki/wiki/index.md` and `wiki/projects/<repo>.md` (if present).
 - Build/cache the code graph once: `adlc-gate context --repo <repo_root> --limit 180` (saves `.adlc/code-graph.json` and prints top hubs). Use `--refresh` only after structural file/export changes.
 - For raw docs or web pages: `~/.local/bin/markitdown <file> -o out.md` (do **not** use `2>&1` due to `onnxruntime` stderr warnings) or `~/.local/bin/obscura fetch --dump markdown`. Use Context7 MCP (`mcp.context7.com/mcp`) for version-specific library docs.
+- **If the task touches frontend / UI:** capture **baseline (`before`) screenshots** in the real app/browser *before* editing any UI code (same viewport/theme/locale you will verify in Stage 4).
 - Delegate to `spec-driven-development` + `constraint-driven-development` to author `SPEC.md` (from [spec-template.md](references/spec-template.md)) and `CONSTRAINTS.md`.
 - Validate: `adlc-gate spec-check --spec SPEC.md`.
 - **STOP & ASK** the user to confirm `SPEC.md` and `CONSTRAINTS.md` before writing production code.
@@ -36,17 +37,21 @@ Follow [gate-checklist.md](references/gate-checklist.md):
    adlc-gate run --spec SPEC.md --base HEAD --cmd "<lint && typecheck && test cmd>" --json
    ```
    Exit `0` = pass, `1` = fail (fix root cause; never add `@ts-ignore`, `eslint-disable`, `.skip(`, or `.only(`), `2` = environment error.
-2. **Visual / Manual (UI changes only):**
+2. **Visual / Manual UX/UI Review (required for frontend / UI changes):**
    - Open a real agent browser: **Playwright MCP / Chrome DevTools MCP** for pixel-accurate CSS/auth/console checks, or **Obscura Live View** (`obscura serve --port 9222` + Herdr `mods/obscura-live` at `:9223`; copy real `.ttf`/`.ttc` fonts into `~/.config/herdr-app/data/obscura/fonts/` — symlinks are ignored).
-   - Delegate to `ui-journey-review` for before/after screenshots, states (`default`, `hover`, `focus`, `loading`, `empty`, `error`), keyboard navigation, and `REVIEW.md`.
-   - **STOP & REPORT** honestly if a required theme/state capture is unavailable; never fake or invert screenshots.
+   - Delegate to the bundled **`ui-journey-review`** skill (`../ui-journey-review` or `~/.config/skillshare/skills/ui-journey-review`): capture `after` screenshots matching the Stage 1 baseline, exercise interactive flows and states (`default`, `hover`, `focus`, `loading`, `empty`, `error`), check keyboard navigation (`Tab`, `Shift+Tab`, `Enter`, `Esc`), and build the navigable review canvas + `REVIEW.md`:
+     ```sh
+     python3 "$UI_REVIEW_DIR/scripts/layout.py" <review>/spec.json \
+       --output <review>/journey.json --build <review>/site
+     ```
+   - **STOP & REPORT** honestly if a required light/dark theme or state capture is unavailable; never fake or invert screenshots.
 3. **Security (via `adlc-gate`):**
    - Run `adlc-gate security --base origin/main --json` (invokes `cs scan --diff origin/main` if `@openai/codex-security` is installed; otherwise returns explicit `status: "skipped"`).
    - For untrusted input, auth, storage, or external APIs, delegate to `security-and-hardening`.
 
 ### 5. Review & Human Approval
 - Run a fresh-context subagent review using `code-review-and-quality` against `SPEC.md`, the diff, and the blast-radius list from Stage 1.
-- Summarize: gate exit codes, test output, visual evidence (if UI), security status (`pass`/`fail`/`skipped`), and remaining risks.
+- Summarize: gate exit codes, test output, UX/UI evidence (`REVIEW.md` + before/after screenshots if frontend), security status (`pass`/`fail`/`skipped`), and remaining risks.
 - **STOP & ASK** the human before merging, pushing releases, or syncing shared skills globally.
 
 ### 6. Feedback Loop
@@ -64,6 +69,7 @@ Share context by **artifact + graph subset**, never by re-reading the whole repo
 - **Researcher (read-only):** reads `~/wiki/wiki/projects/<repo>.md` and builds `.adlc/code-graph.json` once via `adlc-gate context`.
 - **Implementer (isolated branch/worktree):** receives only `SPEC.md`, the active `PLAN.md` slice, and `adlc-gate context --file <target> --depth 1` (`read_list`).
 - **Reviewer (fresh-context, read-only):** receives only `git diff`, `SPEC.md`, and backlinks from `adlc-gate context --file <target>`.
+- **UI Verifier (frontend / UI only):** opens the real browser, captures matching before/after screenshots, runs `ui-journey-review`, and returns `REVIEW.md` + journey canvas link.
 - Subagents return any new gotchas/decisions as a short **Durable Findings** list; the Orchestrator files them into `~/wiki` in Stage 6.
 
 ## Hard Rules

@@ -1,0 +1,23 @@
+{
+  "description": "Source fingerprint for the actual viewer screenshot captures. Compute SHA-256 over the concatenated raw bytes of inputs in the listed order, without separators. Paths are relative to the skill directory.",
+  "inputs": [
+    {
+      "path": "scripts/build.py",
+      "sha256": "7d85fe4841daab2444eb595f290109dcaf71c2d56ec415d62d80b8b66b405f6c"
+    },
+    {
+      "path": "scripts/journey.js",
+      "sha256": "16fcd8cef53be8e11749d8494ab035d0d1242743d0aeaa763031ce64e1a31e49"
+    },
+    {
+      "path": "scripts/journey.css",
+      "sha256": "65dd111f1d38022d298f7cae43897697695608174cdb68f552ded2707cbc06d6"
+    },
+    {
+      "path": "assets/examples/flow-outline/journey.json",
+      "sha256": "cb3079f79a43060c84422febaa6384b09fffa428ebb165ad60ad209e95b652bd"
+    }
+  ],
+  "sourceRevision": "sha256:b5e2bba303e28245db28c101a222b32d4a559f1c2e478db8958ca96b908f7697",
+  "scope": "Viewer rendering of an illustrative flow only; not evidence of a real library product."
+}

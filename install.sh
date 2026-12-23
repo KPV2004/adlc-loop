@@ -4,6 +4,7 @@ set -eu
 REPO="KPV2004/adlc-loop"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 SKILL_DIR="${SKILL_DIR:-$HOME/.config/skillshare/skills/adlc-loop}"
+SKIP_UI_JOURNEY=0
 VERSION="latest"
 FORCE=0
 BUILD_FROM_SOURCE=0
@@ -18,6 +19,7 @@ Usage:
 Options:
   --bin-dir DIR     Where to install adlc-gate (default: ~/.local/bin)
   --skill-dir DIR   Where to install adlc-loop skill (default: ~/.config/skillshare/skills/adlc-loop)
+  --skip-ui-journey Do not install the bundled ui-journey-review skill alongside adlc-loop
   --version TAG     Release tag to download (default: latest)
   --from-source     Build adlc-gate locally with cargo instead of downloading a release binary
   --force           Overwrite existing adlc-loop skill directory without aborting
@@ -36,6 +38,9 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || { echo "error: missing value for --skill-dir" >&2; exit 2; }
       SKILL_DIR="$1"
+      ;;
+    --skip-ui-journey)
+      SKIP_UI_JOURNEY=1
       ;;
     --version)
       shift
@@ -168,13 +173,60 @@ install_skill() {
   exit 1
 }
 
+install_ui_journey() {
+  if [ "$SKIP_UI_JOURNEY" -eq 1 ]; then
+    return
+  fi
+
+  script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+  parent_dir="$(dirname -- "$SKILL_DIR")"
+  dest_ui="$parent_dir/ui-journey-review"
+  src_ui="$script_dir/skill/ui-journey-review"
+
+  if [ -e "$dest_ui" ] && [ "$FORCE" -ne 1 ]; then
+    echo "Keeping existing ui-journey-review at $dest_ui (use --force to overwrite)."
+    return
+  fi
+
+  mkdir -p "$parent_dir"
+
+  if [ -d "$src_ui" ]; then
+    rm -rf "$dest_ui"
+    cp -R "$src_ui" "$dest_ui"
+    return
+  fi
+
+  if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    ref="main"
+    if [ "$VERSION" != "latest" ]; then
+      ref="$VERSION"
+    fi
+    url="https://github.com/${REPO}/archive/${ref}.tar.gz"
+    curl -fsSL "$url" -o "$tmp/repo.tar.gz"
+    tar -xzf "$tmp/repo.tar.gz" -C "$tmp"
+    extracted="$(find "$tmp" -maxdepth 3 -type d -name ui-journey-review | head -n 1)"
+    if [ -n "$extracted" ]; then
+      rm -rf "$dest_ui"
+      cp -R "$extracted" "$dest_ui"
+    fi
+    rm -rf "$tmp"
+    trap - EXIT
+  fi
+}
+
 install_binary
 install_skill
+install_ui_journey
 
 echo ""
 echo "Installed:"
 echo "  binary: $BIN_DIR/adlc-gate"
 echo "  skill:  $SKILL_DIR"
+if [ "$SKIP_UI_JOURNEY" -ne 1 ]; then
+  echo "  ux/ui:  $(dirname -- "$SKILL_DIR")/ui-journey-review"
+fi
 echo ""
 echo "Next steps:"
 echo "  1. Ensure $BIN_DIR is on your PATH"

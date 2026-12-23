@@ -34,7 +34,7 @@ Agent (agy / claude / opencode / gemini)
 | **1. Context & Spec** | Read wiki context, map blast radius, write `SPEC.md` + `CONSTRAINTS.md` | `adlc-gate blast-radius`, `adlc-gate spec-check` | Stop & confirm spec |
 | **2. Plan & Slice** | Thin, verifiable slices in `PLAN.md` | `planning-and-task-breakdown` | Ask if scope exceeds spec |
 | **3. Build** | Incremental + TDD on isolated branch/worktree | `incremental-implementation`, `test-driven-development` | Small, focused commits |
-| **4. 3-Tier Verify** | Deterministic + visual/manual (UI) + security | `adlc-gate run`, `ui-journey-review`, `adlc-gate security` | No faked/skipped gates |
+| **4. 3-Tier Verify** | Deterministic + **UX/UI journey review (frontend)** + security | `adlc-gate run`, bundled `ui-journey-review`, `adlc-gate security` | No faked/skipped gates |
 | **5. Review & Approval** | Fresh-context diff review vs `SPEC.md` + blast radius | `code-review-and-quality` | **Stop & ask human before merge** |
 | **6. Feedback Loop** | Record durable decisions & tighten drifted gates | `llm-wiki`, `wiki.py index && lint` | Ask before global sync |
 
@@ -42,7 +42,7 @@ Agent (agy / claude / opencode / gemini)
 
 ### Option A: One-line script (macOS / Linux)
 
-Installs `adlc-gate` to `~/.local/bin` (from GitHub Releases when available, or builds from source if `cargo` is installed) and copies `skill/adlc-loop/` to `~/.config/skillshare/skills/adlc-loop`:
+Installs `adlc-gate` to `~/.local/bin` (from GitHub Releases when available, or builds from source if `cargo` is installed), copies `skill/adlc-loop/` to `~/.config/skillshare/skills/adlc-loop`, and installs the bundled `skill/ui-journey-review/` alongside it (use `--skip-ui-journey` to skip):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KPV2004/adlc-loop/main/install.sh | sh
@@ -131,9 +131,14 @@ Scans **added lines only** (with left word-boundary checks for `fit(`, `xit(`, `
 ├── tests/
 │   └── gate_cli.rs                    # Integration tests using temp git repos
 └── skill/
-    └── adlc-loop/
-        ├── SKILL.md                   # Lean 6-stage orchestrator
-        └── references/
-            ├── spec-template.md       # Machine-readable SPEC.md template
-            └── gate-checklist.md      # 4-gate pass/fail checklist
+    ├── adlc-loop/
+    │   ├── SKILL.md                   # Lean 6-stage orchestrator
+    │   └── references/
+    │       ├── spec-template.md       # Machine-readable SPEC.md template
+    │       └── gate-checklist.md      # 4-gate pass/fail checklist
+    └── ui-journey-review/             # Bundled UX/UI flow canvas review skill (Python 3.10+ stdlib)
 ```
+
+## Attribution
+
+- `skill/ui-journey-review/` is bundled from [`OffloopHQ/ui-journey-review`](https://github.com/OffloopHQ/ui-journey-review) (commit `3e8b8a9`) so frontend tasks can run screenshot-based UX/UI journey reviews out of the box.
