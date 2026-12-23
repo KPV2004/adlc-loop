@@ -61,3 +61,4 @@ Follow [gate-checklist.md](references/gate-checklist.md):
 ## Hard Rules
 - Never bypass `adlc-gate` exit codes or silence failures with suppressions/skipped tests.
 - Never overwrite an existing global skill or run global `skillshare` sync without explicit user confirmation.
+- **Stop-and-Ask format:** Whenever asking the user a decision or approval, present concise **multiple-choice options**, put the best option first prefixed with **`(Recommended)`**, and include an **`Other`** free-text option (use the host agent's interactive question tool such as `ask_question` when available, which provides `Other` automatically; otherwise list numbered options ending with `Other (type your answer)`).
