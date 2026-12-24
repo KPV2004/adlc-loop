@@ -19,8 +19,12 @@ One concise sentence describing the outcome and who benefits.
 - [ ] Edge / error / empty state behavior (if applicable)
 
 ## Blast Radius
-Output of `adlc-gate blast-radius --repo . --limit 180`:
+Output of `adlc-gate context --repo . --limit 180`:
 - `<path/to/file>` — reason touched or downstream consumer
+
+## Allowed UI Component Catalog (optional — AI Copilot / Generative UI only)
+Omit this section for non-AI-UI changes. If an AI assistant generates UI, allow-list only registered components (never raw HTML/JS):
+- `<ComponentName>` — allowed props / schema boundary
 
 ## Verify
 Exact commands that must pass before Stage 5 review:

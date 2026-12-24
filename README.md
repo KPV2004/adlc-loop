@@ -122,6 +122,7 @@ git tag v0.3.0 && git push origin v0.3.0
 | `adlc-gate dispatch` | `--files N` `--slices N` `--ui` `--risk low\|high` `--json` | Decide `inline` vs which subagents to spawn (`researcher`/`implementer`/`ui-verifier`/`reviewer`) |
 | `adlc-gate state` | `[show\|set]` `--stage N` `--slice ID` `--reset-retries` `--json` | Read/update `.adlc/state.json` (stage, retries, circuit breaker) |
 | `adlc-gate trace` | `--file PATH` `--tail N` `--json` | Inspect `.adlc/traces.jsonl` & recurring `error_sig` counts for Stage 6 RSI |
+| `adlc-gate dashboard` | `--output DIR` `--state PATH` `--trace PATH` `--cache PATH` `--json` | Generate zero-network static HTML ADLC Console (`GateStatusCard`, `BlastRadiusTable`, `TraceChart`, `ApprovalActionCard`) |
 | `adlc-gate hook` | `pre-tool` \| `post-tool` \| `session-start` \| `stop` | Guard secrets/suppressions, log traces, resume state, warn on unverified stop |
 | `adlc-gate security` | `--base REF` `--json` | Run `cs scan --diff <base>` if installed, else report `status: "skipped"` |
 | `adlc-gate doctor` | `--json` | Check availability of local ADLC tools |

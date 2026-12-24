@@ -1,4 +1,5 @@
 mod checks;
+mod dashboard;
 mod graph;
 mod indexer;
 mod json;
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use std::process;
 
 use checks::{compute_exit_code, diff_check, run_all, spec_check};
+use dashboard::build_dashboard;
 use graph::{extract_subgraph, format_subgraph, format_summary, load_or_build_graph, parse_nodes};
 use json::{report_json, CheckResult};
 use rsi::{
@@ -44,6 +46,7 @@ USAGE:
   adlc-gate dispatch [--base REF] [--cache PATH] [--files N] [--slices N] [--ui] [--risk low|high] [--json]
   adlc-gate state [show|set] [--stage N] [--slice ID] [--retries N] [--reset-retries] [--status S] [--json]
   adlc-gate trace [--file PATH] [--tail N] [--json]
+  adlc-gate dashboard [--output DIR] [--state PATH] [--trace PATH] [--cache PATH] [--json]
   adlc-gate hook <pre-tool|post-tool|session-start|stop> [options]
   adlc-gate doctor [--json]
 
@@ -599,6 +602,43 @@ fn run_cli() -> Result<i32, String> {
             }
             println!("{}", format_traces(&trace_path, tail, json_mode));
             Ok(0)
+        }
+        "dashboard" => {
+            let mut output_dir = PathBuf::from(".adlc/console");
+            let mut state_path = PathBuf::from(DEFAULT_STATE_PATH);
+            let mut trace_path = PathBuf::from(DEFAULT_TRACE_PATH);
+            let mut cache_path = PathBuf::from(".adlc/code-graph.json");
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => output_dir = PathBuf::from(next_arg(&args, &mut i, "--output")?),
+                    "--state" => state_path = PathBuf::from(next_arg(&args, &mut i, "--state")?),
+                    "--trace" => trace_path = PathBuf::from(next_arg(&args, &mut i, "--trace")?),
+                    "--cache" => cache_path = PathBuf::from(next_arg(&args, &mut i, "--cache")?),
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for dashboard: {other}")),
+                }
+                i += 1;
+            }
+            match build_dashboard(&output_dir, &state_path, &trace_path, &cache_path) {
+                Ok(summary_json) => {
+                    if json_mode {
+                        println!("{summary_json}");
+                    } else {
+                        println!("[PASS] generated ADLC Console at {}/index.html", output_dir.display());
+                    }
+                    Ok(0)
+                }
+                Err(msg) => {
+                    if json_mode {
+                        println!("{{\"ok\":false,\"error\":{}}}", json::quote(&msg));
+                    } else {
+                        eprintln!("error: {msg}");
+                    }
+                    Ok(2)
+                }
+            }
         }
         "hook" => {
             let Some(kind) = args.get(1).map(String::as_str) else {

@@ -18,6 +18,7 @@ Every tier reports an explicit status: `PASS`, `FAIL`, or `SKIP` (never silently
 - [ ] Keyboard navigation checked (`Tab`, `Shift+Tab`, `Enter`, `Esc`).
 - [ ] Console errors and failed network requests checked.
 - [ ] `ui-journey-review` canvas built (`layout.py spec.json --output journey.json --build site`) and `REVIEW.md` records any missing light/dark theme honestly as a gap (never fabricated).
+- [ ] For AI Copilot / Generative UI: rendered output uses only allow-listed components from `SPEC.md` (schema validated, no raw HTML injection).
 
 ## 3. Security Gate (`adlc-gate security`)
 - [ ] `adlc-gate security --base origin/main` run; report `PASS`, `FAIL`, or explicit `SKIP` (`cs` absent).

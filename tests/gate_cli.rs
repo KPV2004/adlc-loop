@@ -487,3 +487,35 @@ fn dispatch_recommends_inline_vs_subagents() {
     assert!(sub_out.contains("\"role\":\"ui-verifier\""), "stdout: {sub_out}");
     assert!(sub_out.contains("\"role\":\"reviewer\""), "stdout: {sub_out}");
 }
+
+#[test]
+fn dashboard_generates_static_console_html() {
+    let repo = TempRepo::new("dashboard");
+    let adlc = repo.path.join(".adlc");
+    fs::create_dir_all(&adlc).unwrap();
+    fs::write(adlc.join("code-graph.json"), SAMPLE_GRAPH).unwrap();
+    fs::write(
+        adlc.join("state.json"),
+        "{\"stage\":5,\"active_slice\":\"login\",\"retries\":1,\"last_gate_status\":\"fail\",\"last_error_sig\":\"abc123\",\"same_sig_streak\":1,\"circuit_breaker\":false,\"stop_warned\":false}",
+    )
+    .unwrap();
+    fs::write(
+        adlc.join("traces.jsonl"),
+        "{\"at\":1700000000,\"cmd\":\"npm test\",\"exit_code\":1,\"error_sig\":\"abc123\",\"slice\":\"login\"}\n",
+    )
+    .unwrap();
+
+    let out = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["dashboard", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let html = fs::read_to_string(adlc.join("console/index.html")).unwrap();
+    assert!(html.contains("GateStatusCard"));
+    assert!(html.contains("ApprovalActionCard"));
+    assert!(html.contains("TraceChart"));
+    assert!(html.contains("BlastRadiusTable"));
+    assert!(html.contains("src/svc.ts"));
+    assert!(html.contains("abc123"));
+}
