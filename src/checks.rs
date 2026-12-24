@@ -154,6 +154,16 @@ pub fn diff_check(base: &str) -> CheckResult {
     }
 }
 
+pub fn find_diff_rule_matches(line: &str) -> Vec<&'static str> {
+    let mut matched = Vec::new();
+    for rule in DIFF_RULES {
+        if line_matches(line, rule) {
+            matched.push(rule.pattern);
+        }
+    }
+    matched
+}
+
 pub fn scan_diff(diff: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut current_file = String::new();
@@ -183,15 +193,13 @@ pub fn scan_diff(diff: &str) -> Vec<Finding> {
             if current_file.is_empty() {
                 continue;
             }
-            for rule in DIFF_RULES {
-                if line_matches(added, rule) {
-                    findings.push(Finding {
-                        file: current_file.clone(),
-                        line: line_no,
-                        pattern: rule.pattern.to_string(),
-                        text: added.trim().to_string(),
-                    });
-                }
+            for pattern in find_diff_rule_matches(added) {
+                findings.push(Finding {
+                    file: current_file.clone(),
+                    line: line_no,
+                    pattern: pattern.to_string(),
+                    text: added.trim().to_string(),
+                });
             }
         }
     }

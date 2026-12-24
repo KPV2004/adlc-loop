@@ -2,6 +2,7 @@ mod checks;
 mod graph;
 mod indexer;
 mod json;
+mod rsi;
 mod sha256;
 mod tools;
 mod ui_journey;
@@ -13,6 +14,11 @@ use std::process;
 use checks::{compute_exit_code, diff_check, run_all, spec_check};
 use graph::{extract_subgraph, format_subgraph, format_summary, load_or_build_graph, parse_nodes};
 use json::{report_json, CheckResult};
+use rsi::{
+    format_state, format_traces, hook_post_tool, hook_pre_tool, hook_session_start, hook_stop,
+    load_state, read_stdin_if_piped, record_outcome, risk_check, save_state, DEFAULT_STATE_PATH,
+    DEFAULT_TRACE_PATH,
+};
 use tools::{blast_radius, doctor_statuses, format_doctor, security_check};
 use ui_journey::{build_site, format_inspect, validate_journey};
 
@@ -25,7 +31,7 @@ adlc-gate {VERSION}
 Deterministic gate and tool-wrapper core for the adlc-loop orchestrator skill.
 
 USAGE:
-  adlc-gate run [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--json]
+  adlc-gate run [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--no-state] [--json]
   adlc-gate spec-check [--spec PATH] [--json]
   adlc-gate diff-check [--base REF] [--json]
   adlc-gate blast-radius [--repo PATH] [--limit N] [--json]
@@ -34,6 +40,10 @@ USAGE:
   adlc-gate ui-journey validate <JOURNEY_JSON> [--json]
   adlc-gate ui-journey build <JOURNEY_JSON> --output <DIR> [--runtime-dir <DIR>] [--json]
   adlc-gate security [--base REF] [--json]
+  adlc-gate risk [--base REF] [--cache PATH] [--json]
+  adlc-gate state [show|set] [--stage N] [--slice ID] [--retries N] [--reset-retries] [--status S] [--json]
+  adlc-gate trace [--file PATH] [--tail N] [--json]
+  adlc-gate hook <pre-tool|post-tool|session-start|stop> [options]
   adlc-gate doctor [--json]
 
 EXIT CODES:
@@ -132,6 +142,7 @@ fn run_cli() -> Result<i32, String> {
             let mut base = "HEAD".to_string();
             let mut cmd: Option<String> = None;
             let mut skip_diff = false;
+            let mut no_state = false;
             let mut json_mode = false;
             let mut i = 1;
             while i < args.len() {
@@ -140,12 +151,41 @@ fn run_cli() -> Result<i32, String> {
                     "--base" => base = next_arg(&args, &mut i, "--base")?,
                     "--cmd" => cmd = Some(next_arg(&args, &mut i, "--cmd")?),
                     "--skip-diff" => skip_diff = true,
+                    "--no-state" => no_state = true,
                     "--json" => json_mode = true,
                     other => return Err(format!("unknown flag for run: {other}")),
                 }
                 i += 1;
             }
             let (code, checks) = run_all(&spec, &base, cmd.as_deref(), skip_diff);
+            if !no_state {
+                let err_detail: String = checks
+                    .iter()
+                    .filter(|c| c.status == "fail" || c.status == "error")
+                    .map(|c| format!("{}: {}", c.name, c.detail))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let label = cmd
+                    .as_deref()
+                    .map(|c| format!("adlc-gate run --cmd {c}"))
+                    .unwrap_or_else(|| "adlc-gate run".to_string());
+                let st = record_outcome(
+                    &PathBuf::from(DEFAULT_STATE_PATH),
+                    &PathBuf::from(DEFAULT_TRACE_PATH),
+                    &label,
+                    code,
+                    &err_detail,
+                );
+                if st.circuit_breaker && !json_mode {
+                    eprintln!(
+                        "[CIRCUIT BREAKER] retries={}/{} streak={} sig={}: stop patching and revisit SPEC.md / PLAN.md",
+                        st.retries,
+                        rsi::MAX_RETRIES,
+                        st.same_sig_streak,
+                        st.last_error_sig
+                    );
+                }
+            }
             print_checks(&checks, code, json_mode);
             Ok(code)
         }
@@ -422,6 +462,202 @@ fn run_cli() -> Result<i32, String> {
             let (code, res) = security_check(&base);
             print_checks(&[res], code, json_mode);
             Ok(code)
+        }
+        "risk" => {
+            let mut base = "HEAD".to_string();
+            let mut cache = PathBuf::from(".adlc/code-graph.json");
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--base" => base = next_arg(&args, &mut i, "--base")?,
+                    "--cache" => cache = PathBuf::from(next_arg(&args, &mut i, "--cache")?),
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for risk: {other}")),
+                }
+                i += 1;
+            }
+            let (code, out) = risk_check(&base, &cache, json_mode);
+            if code == 0 {
+                println!("{out}");
+            } else {
+                eprintln!("error: {out}");
+            }
+            Ok(code)
+        }
+        "state" => {
+            let action = args.get(1).map(String::as_str).unwrap_or("show");
+            let start_idx = if matches!(action, "show" | "set") { 2 } else { 1 };
+            let mut state_path = PathBuf::from(DEFAULT_STATE_PATH);
+            let mut json_mode = false;
+            let mut stage: Option<u32> = None;
+            let mut slice: Option<String> = None;
+            let mut retries: Option<u32> = None;
+            let mut reset_retries = false;
+            let mut status: Option<String> = None;
+            let mut i = start_idx;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--file" => state_path = PathBuf::from(next_arg(&args, &mut i, "--file")?),
+                    "--stage" => {
+                        let raw = next_arg(&args, &mut i, "--stage")?;
+                        stage = Some(raw.parse::<u32>().map_err(|_| format!("invalid --stage: {raw}"))?);
+                    }
+                    "--slice" => slice = Some(next_arg(&args, &mut i, "--slice")?),
+                    "--retries" => {
+                        let raw = next_arg(&args, &mut i, "--retries")?;
+                        retries = Some(raw.parse::<u32>().map_err(|_| format!("invalid --retries: {raw}"))?);
+                    }
+                    "--reset-retries" => reset_retries = true,
+                    "--status" => status = Some(next_arg(&args, &mut i, "--status")?),
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for state: {other}")),
+                }
+                i += 1;
+            }
+            let mut st = load_state(&state_path);
+            if action == "set" {
+                if let Some(v) = stage { st.stage = v; }
+                if let Some(v) = slice { st.active_slice = v; }
+                if let Some(v) = retries { st.retries = v; }
+                if reset_retries {
+                    st.retries = 0;
+                    st.same_sig_streak = 0;
+                    st.last_error_sig.clear();
+                    st.circuit_breaker = false;
+                    st.stop_warned = false;
+                }
+                if let Some(v) = status { st.last_gate_status = v; }
+                save_state(&state_path, &st)?;
+            }
+            println!("{}", format_state(&st, json_mode));
+            Ok(0)
+        }
+        "trace" => {
+            let mut trace_path = PathBuf::from(DEFAULT_TRACE_PATH);
+            let mut tail: usize = 20;
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--file" => trace_path = PathBuf::from(next_arg(&args, &mut i, "--file")?),
+                    "--tail" => {
+                        let raw = next_arg(&args, &mut i, "--tail")?;
+                        tail = raw.parse::<usize>().map_err(|_| format!("invalid --tail: {raw}"))?;
+                    }
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for trace: {other}")),
+                }
+                i += 1;
+            }
+            println!("{}", format_traces(&trace_path, tail, json_mode));
+            Ok(0)
+        }
+        "hook" => {
+            let Some(kind) = args.get(1).map(String::as_str) else {
+                return Err("hook requires subcommand: pre-tool | post-tool | session-start | stop".to_string());
+            };
+            match kind {
+                "pre-tool" => {
+                    let mut file: Option<String> = None;
+                    let mut content: Option<String> = None;
+                    let mut spec = PathBuf::from("SPEC.md");
+                    let mut i = 2;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--file" => file = Some(next_arg(&args, &mut i, "--file")?),
+                            "--content" => content = Some(next_arg(&args, &mut i, "--content")?),
+                            "--spec" => spec = PathBuf::from(next_arg(&args, &mut i, "--spec")?),
+                            other => return Err(format!("unknown flag for hook pre-tool: {other}")),
+                        }
+                        i += 1;
+                    }
+                    let stdin_payload = if file.is_none() || content.is_none() {
+                        read_stdin_if_piped()
+                    } else {
+                        String::new()
+                    };
+                    let (code, msg) = hook_pre_tool(
+                        file.as_deref(),
+                        content.as_deref(),
+                        &spec,
+                        &stdin_payload,
+                    );
+                    if !msg.is_empty() {
+                        eprintln!("{msg}");
+                    }
+                    Ok(code)
+                }
+                "post-tool" => {
+                    let mut state_path = PathBuf::from(DEFAULT_STATE_PATH);
+                    let mut trace_path = PathBuf::from(DEFAULT_TRACE_PATH);
+                    let mut cmd: Option<String> = None;
+                    let mut exit_code: Option<i32> = None;
+                    let mut err_text: Option<String> = None;
+                    let mut i = 2;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--state" => state_path = PathBuf::from(next_arg(&args, &mut i, "--state")?),
+                            "--trace" => trace_path = PathBuf::from(next_arg(&args, &mut i, "--trace")?),
+                            "--cmd" => cmd = Some(next_arg(&args, &mut i, "--cmd")?),
+                            "--exit-code" => {
+                                let raw = next_arg(&args, &mut i, "--exit-code")?;
+                                exit_code = Some(raw.parse::<i32>().map_err(|_| format!("invalid --exit-code: {raw}"))?);
+                            }
+                            "--error-text" => err_text = Some(next_arg(&args, &mut i, "--error-text")?),
+                            other => return Err(format!("unknown flag for hook post-tool: {other}")),
+                        }
+                        i += 1;
+                    }
+                    let stdin_payload = if cmd.is_none() || exit_code.is_none() {
+                        read_stdin_if_piped()
+                    } else {
+                        String::new()
+                    };
+                    let (code, msg) = hook_post_tool(
+                        &state_path,
+                        &trace_path,
+                        cmd.as_deref(),
+                        exit_code,
+                        err_text.as_deref(),
+                        &stdin_payload,
+                    );
+                    if !msg.is_empty() {
+                        println!("{msg}");
+                    }
+                    Ok(code)
+                }
+                "session-start" => {
+                    let mut state_path = PathBuf::from(DEFAULT_STATE_PATH);
+                    let mut i = 2;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--state" => state_path = PathBuf::from(next_arg(&args, &mut i, "--state")?),
+                            other => return Err(format!("unknown flag for hook session-start: {other}")),
+                        }
+                        i += 1;
+                    }
+                    println!("{}", hook_session_start(&state_path));
+                    Ok(0)
+                }
+                "stop" => {
+                    let mut state_path = PathBuf::from(DEFAULT_STATE_PATH);
+                    let mut i = 2;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--state" => state_path = PathBuf::from(next_arg(&args, &mut i, "--state")?),
+                            other => return Err(format!("unknown flag for hook stop: {other}")),
+                        }
+                        i += 1;
+                    }
+                    let (code, msg) = hook_stop(&state_path);
+                    if !msg.is_empty() {
+                        println!("{msg}");
+                    }
+                    Ok(code)
+                }
+                other => Err(format!("unknown hook subcommand: {other}")),
+            }
         }
         "doctor" => {
             let mut json_mode = false;

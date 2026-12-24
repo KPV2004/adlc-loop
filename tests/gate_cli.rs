@@ -328,3 +328,131 @@ fn ui_journey_inspect_validate_and_build_in_rust() {
     assert!(out_site.join("manifest.json").is_file());
     let _ = fs::remove_dir_all(&out_site);
 }
+
+#[test]
+fn rsi_circuit_breaker_traces_and_reset() {
+    let repo = TempRepo::new("rsi-cb");
+    fs::write(repo.path.join("SPEC.md"), VALID_SPEC).unwrap();
+
+    // Fail twice with same error -> trips thrashing circuit breaker (streak=2).
+    for _ in 0..2 {
+        let out = Command::new(gate_bin())
+            .current_dir(&repo.path)
+            .args(["run", "--cmd", "echo boom >&2; exit 1", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+    }
+
+    let state = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["state", "show", "--json"])
+        .output()
+        .unwrap();
+    let st_out = String::from_utf8_lossy(&state.stdout);
+    assert!(st_out.contains("\"retries\":2"), "state: {st_out}");
+    assert!(st_out.contains("\"same_sig_streak\":2"), "state: {st_out}");
+    assert!(st_out.contains("\"circuit_breaker\":true"), "state: {st_out}");
+
+    let trace = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["trace", "--tail", "5", "--json"])
+        .output()
+        .unwrap();
+    let tr_out = String::from_utf8_lossy(&trace.stdout);
+    assert!(tr_out.contains("\"total\":2"), "trace: {tr_out}");
+    assert!(tr_out.contains("\"count\":2"), "trace: {tr_out}");
+
+    // Resume card via session-start hook.
+    let resume = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "session-start"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&resume.stdout).contains("TRIPPED"));
+
+    // Passing run resets retries and circuit breaker.
+    let pass = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["run", "--cmd", "true", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(pass.status.code(), Some(0));
+
+    let reset_state = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["state", "show", "--json"])
+        .output()
+        .unwrap();
+    let rs_out = String::from_utf8_lossy(&reset_state.stdout);
+    assert!(rs_out.contains("\"retries\":0"), "state: {rs_out}");
+    assert!(rs_out.contains("\"circuit_breaker\":false"), "state: {rs_out}");
+}
+
+#[test]
+fn hooks_pre_tool_and_stop_and_risk_classification() {
+    let repo = TempRepo::new("rsi-hooks");
+
+    // Block suppression & secret.
+    let block_sup = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "pre-tool", "--file", "src/a.ts", "--content", "// @ts-ignore\nconst k = 'sk-123456';"])
+        .output()
+        .unwrap();
+    assert_eq!(block_sup.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&block_sup.stderr);
+    assert!(err.contains("@ts-ignore"), "stderr: {err}");
+    assert!(err.contains("openai-key"), "stderr: {err}");
+
+    // Block sensitive edit without SPEC.md.
+    let block_sens = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "pre-tool", "--file", "CONSTRAINTS.md", "--content", "relaxed"])
+        .output()
+        .unwrap();
+    assert_eq!(block_sens.status.code(), Some(2));
+
+    // Clean edit allowed.
+    let allow = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "pre-tool", "--file", "src/clean.ts", "--content", "export const x = 1;"])
+        .output()
+        .unwrap();
+    assert_eq!(allow.status.code(), Some(0));
+
+    // Risk low on docs change vs high on auth change.
+    fs::write(repo.path.join("app.ts"), "export const ok = false;\n").unwrap();
+    let low_risk = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["risk", "--json"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&low_risk.stdout).contains("\"risk\":\"low\""));
+
+    // Stop hook warns once when dirty without pass.
+    let warn1 = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "stop"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&warn1.stdout).contains("warning"));
+
+    let warn2 = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "stop"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&warn2.stdout).trim().is_empty());
+
+    fs::create_dir_all(repo.path.join("src/auth")).unwrap();
+    fs::write(repo.path.join("src/auth/login.ts"), "export const login = () => true;\n").unwrap();
+    run_git(&repo.path, &["add", "src/auth/login.ts"]);
+    let high_risk = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["risk", "--json"])
+        .output()
+        .unwrap();
+    let hr_out = String::from_utf8_lossy(&high_risk.stdout);
+    assert!(hr_out.contains("\"risk\":\"high\""), "risk: {hr_out}");
+    assert!(hr_out.contains("\"require_human_approval\":true"), "risk: {hr_out}");
+}

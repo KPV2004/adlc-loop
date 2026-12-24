@@ -8,7 +8,8 @@ description: Lightweight 6-stage ADLC/ASDLC orchestrator that drives spec, plan,
 Chain existing skills and local tools through 6 stages with **all deterministic checks and tool calls routed through `adlc-gate`** (the Rust core CLI). Do not duplicate the delegated skills.
 
 ## Pre-flight
-Run `adlc-gate doctor` once per repo/session to see available local tools (`index-code` and `ui-journey` are built straight into `adlc-gate` in pure Rust; optional external tools: `markitdown`, `obscura`, `cs`, `wiki.py`).
+Run `adlc-gate doctor` once per repo/session (`index-code` and `ui-journey` are built straight into `adlc-gate` in pure Rust; optional external tools: `markitdown`, `obscura`, `cs`, `wiki.py`).
+Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active stage/slice after `/compact` or switching agents (`agy` ↔ `claude` ↔ `opencode`). Optional lifecycle hook config: [hooks-example.json](references/hooks-example.json).
 
 ## 6-Stage Loop
 
@@ -36,7 +37,9 @@ Follow [gate-checklist.md](references/gate-checklist.md):
    ```sh
    adlc-gate run --spec SPEC.md --base HEAD --cmd "<lint && typecheck && test cmd>" --json
    ```
-   Exit `0` = pass, `1` = fail (fix root cause; never add `@ts-ignore`, `eslint-disable`, `.skip(`, or `.only(`), `2` = environment error.
+   Exit `0` = pass (resets retry counter), `1` = fail (fix root cause; never add `@ts-ignore`, `eslint-disable`, `.skip(`, or `.only(`), `2` = environment error.
+   - **Retry Budget & Circuit Breaker (enforced in `.adlc/state.json`):** max **3 retries** per slice; if the **same `error_sig` repeats 2 consecutive times**, `circuit_breaker` trips — **STOP** patching and escalate or revisit `SPEC.md` / `PLAN.md`.
+   - Every failure is automatically appended to `.adlc/traces.jsonl` (`at`, `cmd`, `exit_code`, `error_sig`, `slice`).
 2. **Visual / Manual UX/UI Review (required for frontend / UI changes):**
    - Open a real agent browser: **Playwright MCP / Chrome DevTools MCP** for pixel-accurate CSS/auth/console checks, or **Obscura Live View** (`obscura serve --port 9222` + Herdr `mods/obscura-live` at `:9223`; copy real `.ttf`/`.ttc` fonts into `~/.config/herdr-app/data/obscura/fonts/` — symlinks are ignored).
    - Delegate to the bundled **`ui-journey-review`** skill (`../ui-journey-review` or `~/.config/skillshare/skills/ui-journey-review`): capture `after` screenshots matching the Stage 1 baseline, exercise interactive flows and states (`default`, `hover`, `focus`, `loading`, `empty`, `error`), check keyboard navigation (`Tab`, `Shift+Tab`, `Enter`, `Esc`), and validate/build the navigable review canvas + `REVIEW.md` via the **Rust core (`adlc-gate`)**:
@@ -52,13 +55,17 @@ Follow [gate-checklist.md](references/gate-checklist.md):
    - For untrusted input, auth, storage, or external APIs, delegate to `security-and-hardening`.
 
 ### 5. Review & Human Approval
+- Check risk tier: `adlc-gate risk --base HEAD --json`
+  - **High risk** (`auth`, `schema`, `migration`, `payment`, `billing`, `security`, `.env`, or core hub with `backlinks >= 3`): **mandatory** pause for human approval.
+  - **Low risk** (docs, tests, small isolated changes with `backlinks <= 2`): eligible for streamlined approval after gates + subagent review pass.
 - Run a fresh-context subagent review using `code-review-and-quality` against `SPEC.md`, the diff, and the blast-radius list from Stage 1.
-- Summarize: gate exit codes, test output, UX/UI evidence (`REVIEW.md` + before/after screenshots if frontend), security status (`pass`/`fail`/`skipped`), and remaining risks.
+- Summarize: gate exit codes, risk tier, test output, UX/UI evidence (`REVIEW.md` + before/after screenshots if frontend), security status (`pass`/`fail`/`skipped`), and remaining risks.
 - **STOP & ASK** the human before merging, pushing releases, or syncing shared skills globally.
 
-### 6. Feedback Loop
-- Delegate to `llm-wiki`: record durable decisions, gotchas, or hard-won fixes in `~/wiki`.
-- If an agent drifted during the loop, tighten `SPEC.md`, `CONSTRAINTS.md`, or `adlc-gate` rules—do not only patch the output.
+### 6. Feedback Loop (Outer RSI Loop)
+- Inspect recurring failures via `adlc-gate trace --tail 20` and delegate to `llm-wiki`: record durable decisions, gotchas, or hard-won fixes in `~/wiki`.
+- If an agent drifted or tripped the circuit breaker, tighten `SPEC.md`, `CONSTRAINTS.md`, or `adlc-gate` rules—do not only patch the output.
+- **Anti-overfitting rule:** whenever adding a new gate rule from a trace, verify it against golden fixtures across multiple repos (`cargo test`) before syncing the updated skill globally.
 - Finish wiki updates with:
   ```sh
   python3 ~/wiki/scripts/wiki.py index && python3 ~/wiki/scripts/wiki.py lint
