@@ -24,6 +24,9 @@ Agent (agy / claude / opencode / gemini)
               ├── blast-radius  → built-in pure-Rust code graph indexer
               ├── context       → caches .adlc/code-graph.json & queries BFS subgraph
               ├── ui-journey    → built-in pure-Rust inspect / validate / build (SHA-256 + dims)
+              ├── risk          → classifies diff as low / high risk (selective human gates)
+              ├── state / trace → .adlc/state.json + .adlc/traces.jsonl (circuit breaker & RSI)
+              ├── hook          → pre-tool, post-tool, session-start, stop lifecycle hooks
               ├── security      → optional `cs scan --diff` (explicit SKIP if absent)
               └── doctor        → local tool availability report
 ```
@@ -89,8 +92,21 @@ cargo build --release
 Push a version tag (matching `Cargo.toml`) to trigger GitHub Actions (`release.yml`), which builds `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-unknown-linux-gnu` archives with SHA-256 checksums:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
+
+## Self-Improving Loop (Harness-level RSI)
+
+`adlc-gate` turns `adlc-loop` into a lightweight, self-improving harness without extra dependencies:
+
+- **Retry Budget & Circuit Breaker:** `adlc-gate run` tracks retries in `.adlc/state.json` (max **3 retries** per slice). If the same `error_sig` repeats **2 consecutive times**, `circuit_breaker` trips — stop patching and revisit `SPEC.md` or `PLAN.md`. A passing run resets the counter automatically.
+- **Trace Ledger (`.adlc/traces.jsonl`):** Every failed gate or `hook post-tool` event is appended with `{ at, cmd, exit_code, error_sig, slice }`. Inspect recurring signatures in Stage 6 with `adlc-gate trace --tail 20`.
+- **Risk-Based Human Gates:** `adlc-gate risk` flags edits touching sensitive paths (`CONSTRAINTS.md`, `.env`, `auth`, `schema`, `migration`, `payment`, `billing`, `security`) or core hubs (`backlinks >= 3`) as **`high`** risk requiring explicit human approval.
+- **Lifecycle Hooks:** Drop [`skill/adlc-loop/references/hooks-example.json`](skill/adlc-loop/references/hooks-example.json) into your agent config to enable:
+  - `session-start` — concise resume card from `.adlc/state.json` (survives `/compact` and switching between `agy` / `claude` / `opencode`)
+  - `pre-tool` — blocks suppressions, skipped/focused tests, secrets (`sk-`, `ghp_`, `gho_`, `AKIA`, private keys), and sensitive edits without `SPEC.md` (exit `2`)
+  - `post-tool` — appends failures to `.adlc/traces.jsonl` and updates the circuit breaker
+  - `stop` — warns once if uncommitted `git diff` exists without a passing `adlc-gate run`
 
 ## `adlc-gate` CLI Reference
 
