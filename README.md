@@ -119,6 +119,7 @@ git tag v0.3.0 && git push origin v0.3.0
 | `adlc-gate context` | `--repo PATH` `--file REL` `--depth N` `--cache PATH` `--refresh` `--json` | Cache code graph once and return BFS `read_list` subgraph for subagents |
 | `adlc-gate ui-journey` | `inspect` \| `validate` \| `build` `[--output DIR]` `[--json]` | Pure-Rust PNG/JPEG/WebP inspect, SHA-256 checksum & `schemaVersion 2` validator, static exporter |
 | `adlc-gate risk` | `--base REF` `--cache PATH` `--json` | Classify diff as `low` or `high` risk (sensitive paths / core hub `backlinks >= 3`) |
+| `adlc-gate dispatch` | `--files N` `--slices N` `--ui` `--risk low\|high` `--json` | Decide `inline` vs which subagents to spawn (`researcher`/`implementer`/`ui-verifier`/`reviewer`) |
 | `adlc-gate state` | `[show\|set]` `--stage N` `--slice ID` `--reset-retries` `--json` | Read/update `.adlc/state.json` (stage, retries, circuit breaker) |
 | `adlc-gate trace` | `--file PATH` `--tail N` `--json` | Inspect `.adlc/traces.jsonl` & recurring `error_sig` counts for Stage 6 RSI |
 | `adlc-gate hook` | `pre-tool` \| `post-tool` \| `session-start` \| `stop` | Guard secrets/suppressions, log traces, resume state, warn on unverified stop |

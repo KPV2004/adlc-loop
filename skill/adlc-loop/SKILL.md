@@ -73,6 +73,10 @@ Follow [gate-checklist.md](references/gate-checklist.md):
   then commit the wiki changes.
 
 ## Subagent & Shared Graph Protocol
+Before delegating, run `adlc-gate dispatch [--slices N] [--ui] --json` to decide **inline vs subagent**:
+- **`mode: "inline"`** (`<= 2` files, 1 slice, non-UI, low risk): do it directly in the main agent.
+- **`mode: "subagents"`**: spawn only the listed roles (`researcher`, `implementer`, `ui-verifier`, `reviewer`).
+
 Share context by **artifact + graph subset**, never by re-reading the whole repo or forwarding long chat history:
 - **Orchestrator (main):** owns the 6 stages, user checkpoints, and is the **single writer** to `~/wiki`.
 - **Researcher (read-only):** reads `~/wiki/wiki/projects/<repo>.md` and builds `.adlc/code-graph.json` once via `adlc-gate context`.

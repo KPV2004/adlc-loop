@@ -456,3 +456,34 @@ fn hooks_pre_tool_and_stop_and_risk_classification() {
     assert!(hr_out.contains("\"risk\":\"high\""), "risk: {hr_out}");
     assert!(hr_out.contains("\"require_human_approval\":true"), "risk: {hr_out}");
 }
+
+#[test]
+fn dispatch_recommends_inline_vs_subagents() {
+    let repo = TempRepo::new("dispatch");
+    let cache = repo.path.join(".adlc/code-graph.json");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, SAMPLE_GRAPH).unwrap();
+
+    // Small, low-risk, cached graph, 1 slice -> inline.
+    let inline = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["dispatch", "--files", "1", "--slices", "1", "--risk", "low", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(inline.status.code(), Some(0));
+    let in_out = String::from_utf8_lossy(&inline.stdout);
+    assert!(in_out.contains("\"mode\":\"inline\""), "stdout: {in_out}");
+
+    // Multi-slice + UI + high risk -> spawn implementer, ui-verifier, reviewer.
+    let sub = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["dispatch", "--files", "4", "--slices", "2", "--ui", "--risk", "high", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(sub.status.code(), Some(0));
+    let sub_out = String::from_utf8_lossy(&sub.stdout);
+    assert!(sub_out.contains("\"mode\":\"subagents\""), "stdout: {sub_out}");
+    assert!(sub_out.contains("\"role\":\"implementer\""), "stdout: {sub_out}");
+    assert!(sub_out.contains("\"role\":\"ui-verifier\""), "stdout: {sub_out}");
+    assert!(sub_out.contains("\"role\":\"reviewer\""), "stdout: {sub_out}");
+}

@@ -15,9 +15,9 @@ use checks::{compute_exit_code, diff_check, run_all, spec_check};
 use graph::{extract_subgraph, format_subgraph, format_summary, load_or_build_graph, parse_nodes};
 use json::{report_json, CheckResult};
 use rsi::{
-    format_state, format_traces, hook_post_tool, hook_pre_tool, hook_session_start, hook_stop,
-    load_state, read_stdin_if_piped, record_outcome, risk_check, save_state, DEFAULT_STATE_PATH,
-    DEFAULT_TRACE_PATH,
+    dispatch_plan, format_state, format_traces, hook_post_tool, hook_pre_tool, hook_session_start,
+    hook_stop, load_state, read_stdin_if_piped, record_outcome, risk_check, save_state,
+    DEFAULT_STATE_PATH, DEFAULT_TRACE_PATH,
 };
 use tools::{blast_radius, doctor_statuses, format_doctor, security_check};
 use ui_journey::{build_site, format_inspect, validate_journey};
@@ -41,6 +41,7 @@ USAGE:
   adlc-gate ui-journey build <JOURNEY_JSON> --output <DIR> [--runtime-dir <DIR>] [--json]
   adlc-gate security [--base REF] [--json]
   adlc-gate risk [--base REF] [--cache PATH] [--json]
+  adlc-gate dispatch [--base REF] [--cache PATH] [--files N] [--slices N] [--ui] [--risk low|high] [--json]
   adlc-gate state [show|set] [--stage N] [--slice ID] [--retries N] [--reset-retries] [--status S] [--json]
   adlc-gate trace [--file PATH] [--tail N] [--json]
   adlc-gate hook <pre-tool|post-tool|session-start|stop> [options]
@@ -483,6 +484,52 @@ fn run_cli() -> Result<i32, String> {
             } else {
                 eprintln!("error: {out}");
             }
+            Ok(code)
+        }
+        "dispatch" => {
+            let mut base = "HEAD".to_string();
+            let mut cache = PathBuf::from(".adlc/code-graph.json");
+            let mut files_override: Option<usize> = None;
+            let mut slices: usize = 1;
+            let mut force_ui = false;
+            let mut risk_override: Option<String> = None;
+            let mut json_mode = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--base" => base = next_arg(&args, &mut i, "--base")?,
+                    "--cache" => cache = PathBuf::from(next_arg(&args, &mut i, "--cache")?),
+                    "--files" => {
+                        let raw = next_arg(&args, &mut i, "--files")?;
+                        files_override = Some(raw.parse::<usize>().map_err(|_| format!("invalid --files: {raw}"))?);
+                    }
+                    "--slices" => {
+                        let raw = next_arg(&args, &mut i, "--slices")?;
+                        slices = raw.parse::<usize>().map_err(|_| format!("invalid --slices: {raw}"))?;
+                    }
+                    "--ui" => force_ui = true,
+                    "--risk" => {
+                        let raw = next_arg(&args, &mut i, "--risk")?;
+                        if raw != "low" && raw != "high" {
+                            return Err(format!("invalid --risk value: {raw} (expected low|high)"));
+                        }
+                        risk_override = Some(raw);
+                    }
+                    "--json" => json_mode = true,
+                    other => return Err(format!("unknown flag for dispatch: {other}")),
+                }
+                i += 1;
+            }
+            let (code, out) = dispatch_plan(
+                &base,
+                &cache,
+                files_override,
+                slices,
+                force_ui,
+                risk_override.as_deref(),
+                json_mode,
+            );
+            println!("{out}");
             Ok(code)
         }
         "state" => {

@@ -601,3 +601,125 @@ pub fn risk_check(base: &str, cache_path: &Path, json_mode: bool) -> (i32, Strin
     };
     (0, out)
 }
+
+fn is_ui_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".tsx")
+        || lower.ends_with(".jsx")
+        || lower.ends_with(".vue")
+        || lower.ends_with(".svelte")
+        || lower.ends_with(".css")
+        || lower.ends_with(".scss")
+        || lower.ends_with(".html")
+}
+
+/// Deterministic subagent vs inline dispatcher for the main Orchestrator.
+pub fn dispatch_plan(
+    base: &str,
+    cache_path: &Path,
+    files_override: Option<usize>,
+    slices: usize,
+    force_ui: bool,
+    risk_override: Option<&str>,
+    json_mode: bool,
+) -> (i32, String) {
+    let changed_files: Vec<String> = if files_override.is_some() {
+        Vec::new()
+    } else {
+        Command::new("git")
+            .args(["diff", "--name-only", base])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let file_count = files_override.unwrap_or(changed_files.len());
+    let has_cache = cache_path.is_file();
+    let touches_ui = force_ui || changed_files.iter().any(|f| is_ui_file(f));
+
+    let backlink_map: BTreeMap<String, usize> = fs::read_to_string(cache_path)
+        .ok()
+        .and_then(|raw| parse_nodes(&raw).ok())
+        .map(|nodes| {
+            nodes
+                .into_iter()
+                .map(|n| (n.rel_path, n.backlinks.len()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let high_risk = match risk_override {
+        Some("high") => true,
+        Some("low") => false,
+        _ => changed_files.iter().any(|f| {
+            let backlinks = *backlink_map.get(f).unwrap_or(&0);
+            is_sensitive_path(f) || (!is_low_risk_file(f) && backlinks >= 3)
+        }),
+    };
+
+    let mut subagents: Vec<(&str, &str)> = Vec::new();
+    if !has_cache || file_count > 5 {
+        subagents.push(("researcher", "code graph missing or >5 files touched"));
+    }
+    if slices >= 2 || file_count > 3 {
+        subagents.push(("implementer", "multiple slices or >3 files (use isolated worktree)"));
+    }
+    if touches_ui {
+        subagents.push(("ui-verifier", "frontend/UI files changed (before/after + ui-journey-review)"));
+    }
+    if high_risk || file_count >= 3 {
+        subagents.push(("reviewer", "high-risk change or >=3 files (fresh-context diff review)"));
+    }
+
+    let mode = if subagents.is_empty() {
+        "inline"
+    } else {
+        "subagents"
+    };
+
+    let out = if json_mode {
+        let items = subagents
+            .iter()
+            .map(|(role, reason)| {
+                format!(
+                    "{{\"role\":{},\"reason\":{}}}",
+                    quote(role),
+                    quote(reason)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"ok\":true,\"mode\":{},\"file_count\":{},\"slices\":{},\"touches_ui\":{},\"high_risk\":{},\"has_code_graph\":{},\"spawn\":[{}]}}",
+            quote(mode),
+            file_count,
+            slices,
+            touches_ui,
+            high_risk,
+            has_cache,
+            items
+        )
+    } else if subagents.is_empty() {
+        format!(
+            "Dispatch: INLINE (files={file_count}, slices={slices}, ui={touches_ui}, high_risk={high_risk}) — handle directly in main agent."
+        )
+    } else {
+        let mut lines = vec![format!(
+            "Dispatch: SUBAGENTS (files={file_count}, slices={slices}, ui={touches_ui}, high_risk={high_risk})"
+        )];
+        for (role, reason) in &subagents {
+            lines.push(format!("  - spawn `{role}`: {reason}"));
+        }
+        lines.join("\n")
+    };
+
+    (0, out)
+}
