@@ -17,7 +17,8 @@ Every tier reports an explicit status: `PASS`, `FAIL`, or `SKIP` (never silently
 - [ ] Primary interactive flow exercised end-to-end; states checked (`default`, `hover`, `focus`, `loading`, `empty`, `error`).
 - [ ] Keyboard navigation checked (`Tab`, `Shift+Tab`, `Enter`, `Esc`).
 - [ ] Console errors and failed network requests checked.
-- [ ] `ui-journey-review` canvas built (`layout.py spec.json --output journey.json --build site`) and `REVIEW.md` records any missing light/dark theme honestly as a gap (never fabricated).
+- [ ] `ui-journey-review` canvas built via Rust core (`adlc-gate ui-journey inspect <review>/assets/*.png --json`, `validate <review>/journey.json`, `build <review>/journey.json --output <review>/site`; optional `layout.py` for shorthand spec JSON) and `REVIEW.md` records any missing light/dark theme honestly as a gap (never fabricated).
+- [ ] Accessibility & typography checked: `prefers-contrast: more`, `prefers-reduced-motion`, contrast (4.5:1 body / 3:1 UI), and Thai/English glyph rendering.
 - [ ] For AI Copilot / Generative UI: rendered output uses only allow-listed components from `SPEC.md` (schema validated, no raw HTML injection).
 
 ## 3. Security Gate (`adlc-gate security`)

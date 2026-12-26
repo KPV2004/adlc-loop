@@ -1,0 +1,42 @@
+{
+  "adlc-loop": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "timeout": 10,
+        "command": "adlc-gate hook session-start"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "adlc-gate hook pre-tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "adlc-gate hook post-tool"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "timeout": 10,
+        "command": "adlc-gate hook stop"
+      }
+    ]
+  }
+}

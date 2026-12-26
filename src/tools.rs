@@ -64,7 +64,7 @@ pub fn doctor_statuses() -> Vec<ToolStatus> {
         ToolStatus {
             name: "python3",
             path: find_on_path("python3"),
-            note: "required for blast-radius & wiki.py",
+            note: "required for wiki.py & optional layout.py",
         },
         ToolStatus {
             name: "index-code",

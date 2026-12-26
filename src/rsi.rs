@@ -391,7 +391,11 @@ pub fn hook_pre_tool(
 
     if (file.is_empty() || content.is_empty()) && !stdin_payload.trim().is_empty() {
         if let Ok(JsonVal::Obj(root)) = parse_json(stdin_payload) {
-            let input_map = match root.get("tool_input") {
+            let input_map = match root
+                .get("tool_input")
+                .or_else(|| root.get("tool_args"))
+                .or_else(|| root.get("args"))
+            {
                 Some(JsonVal::Obj(m)) => Some(m),
                 _ => Some(&root),
             };
@@ -399,12 +403,29 @@ pub fn hook_pre_tool(
                 if file.is_empty() {
                     file = get_obj_str(m, "file_path")
                         .or_else(|| get_obj_str(m, "path"))
+                        .or_else(|| get_obj_str(m, "Path"))
                         .unwrap_or_default();
                 }
                 if content.is_empty() {
-                    content = get_obj_str(m, "content")
+                    let mut collected = get_obj_str(m, "content")
+                        .or_else(|| get_obj_str(m, "Content"))
                         .or_else(|| get_obj_str(m, "new_string"))
+                        .or_else(|| get_obj_str(m, "Replacement"))
                         .unwrap_or_default();
+                    if collected.is_empty() {
+                        if let Some(JsonVal::Arr(edits)) = m.get("Edits") {
+                            let mut parts = Vec::new();
+                            for item in edits {
+                                if let JsonVal::Obj(em) = item {
+                                    if let Some(r) = get_obj_str(em, "Replacement") {
+                                        parts.push(r);
+                                    }
+                                }
+                            }
+                            collected = parts.join("\n");
+                        }
+                    }
+                    content = collected;
                 }
             }
         }
@@ -444,22 +465,40 @@ pub fn hook_post_tool(
     if !stdin_payload.trim().is_empty() {
         if let Ok(JsonVal::Obj(root)) = parse_json(stdin_payload) {
             if cmd.is_empty() {
-                if let Some(JsonVal::Obj(ti)) = root.get("tool_input") {
-                    cmd = get_obj_str(ti, "command").unwrap_or_default();
+                if let Some(JsonVal::Obj(ti)) = root
+                    .get("tool_input")
+                    .or_else(|| root.get("tool_args"))
+                    .or_else(|| root.get("args"))
+                {
+                    cmd = get_obj_str(ti, "command")
+                        .or_else(|| get_obj_str(ti, "CommandLine"))
+                        .or_else(|| get_obj_str(ti, "cmd"))
+                        .unwrap_or_default();
                 } else {
-                    cmd = get_obj_str(&root, "cmd").unwrap_or_default();
+                    cmd = get_obj_str(&root, "cmd")
+                        .or_else(|| get_obj_str(&root, "command"))
+                        .or_else(|| get_obj_str(&root, "CommandLine"))
+                        .unwrap_or_default();
                 }
             }
             if exit_code.is_none() {
-                if let Some(JsonVal::Obj(tr)) = root.get("tool_response") {
-                    exit_code = get_obj_u32(tr, "exit_code").map(|v| v as i32);
+                if let Some(JsonVal::Obj(tr)) = root
+                    .get("tool_response")
+                    .or_else(|| root.get("tool_result"))
+                    .or_else(|| root.get("result"))
+                {
+                    exit_code = get_obj_u32(tr, "exit_code")
+                        .or_else(|| get_obj_u32(tr, "exitCode"))
+                        .map(|v| v as i32);
                     if err_text.is_empty() {
                         err_text = get_obj_str(tr, "stderr")
                             .or_else(|| get_obj_str(tr, "output"))
                             .unwrap_or_default();
                     }
                 } else {
-                    exit_code = get_obj_u32(&root, "exit_code").map(|v| v as i32);
+                    exit_code = get_obj_u32(&root, "exit_code")
+                        .or_else(|| get_obj_u32(&root, "exitCode"))
+                        .map(|v| v as i32);
                 }
             }
         }

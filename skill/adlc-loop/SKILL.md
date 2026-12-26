@@ -9,7 +9,7 @@ Chain existing skills and local tools through 6 stages with **all deterministic 
 
 ## Pre-flight
 Run `adlc-gate doctor` once per repo/session (`index-code` and `ui-journey` are built straight into `adlc-gate` in pure Rust; optional external tools: `markitdown`, `obscura`, `cs`, `wiki.py`).
-Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active stage/slice after `/compact` or switching agents (`agy` ↔ `claude` ↔ `opencode`). Optional lifecycle hook config: [hooks-example.json](references/hooks-example.json).
+Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active stage/slice after `/compact` or switching agents (`agy` ↔ `claude` ↔ `opencode`). Multi-agent lifecycle hooks setup: [hooks-guide.md](references/hooks-guide.md) ([hooks-agy.json](references/hooks-agy.json), [hooks-claude.json](references/hooks-claude.json)).
 
 ## 6-Stage Loop
 
@@ -23,7 +23,7 @@ Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active
 - **STOP & ASK** the user to confirm `SPEC.md` and `CONSTRAINTS.md` before writing production code.
 
 ### 2. Plan & Slice
-- Delegate to `planning-and-task-breakdown` to write thin, verifiable slices in `PLAN.md`.
+- Delegate to `planning-and-task-breakdown` to write thin, verifiable slices in `PLAN.md` (from [plan-template.md](references/plan-template.md)).
 - **STOP & ASK** if scope, risk, or blast radius exceeds the approved `SPEC.md`.
 
 ### 3. Build
@@ -55,16 +55,21 @@ Follow [gate-checklist.md](references/gate-checklist.md):
    - For untrusted input, auth, storage, or external APIs, delegate to `security-and-hardening`.
 
 ### 5. Review & Human Approval
-- Check risk tier: `adlc-gate risk --base HEAD --json`
-  - **High risk** (`auth`, `schema`, `migration`, `payment`, `billing`, `security`, `.env`, or core hub with `backlinks >= 3`): **mandatory** pause for human approval.
-  - **Low risk** (docs, tests, small isolated changes with `backlinks <= 2`): eligible for streamlined approval after gates + subagent review pass.
+Check risk tier via `adlc-gate risk --base HEAD --json` and apply this checkpoint matrix consistently:
+
+| Risk tier | Criteria | Stage 1 & 2 | Stage 5 (merge/release/global sync) |
+| :--- | :--- | :--- | :--- |
+| **Low risk** | Docs, tests, isolated edits, `backlinks <= 2` | Brief summary OK (pause only if ambiguous) | Streamlined approval after all gates + reviewer pass |
+| **High risk** | `auth`, `schema`, `migration`, `payment`, `billing`, `security`, `.env`, or hub with `backlinks >= 3` | **Mandatory STOP & ASK** before building | **Mandatory STOP & ASK** with full evidence |
+
 - Run a fresh-context subagent review using `code-review-and-quality` against `SPEC.md`, the diff, and the blast-radius list from Stage 1.
 - Summarize: gate exit codes, risk tier, test output, UX/UI evidence (`REVIEW.md` + before/after screenshots if frontend), security status (`pass`/`fail`/`skipped`), and remaining risks.
-- **STOP & ASK** the human before merging, pushing releases, or syncing shared skills globally.
+- Always obtain human confirmation before merging to main, pushing releases, or running global `skillshare` sync.
 
 ### 6. Feedback Loop (Outer RSI Loop)
 - Inspect recurring failures via `adlc-gate trace --tail 20` and delegate to `llm-wiki`: record durable decisions, gotchas, or hard-won fixes in `~/wiki`.
-- If an agent drifted or tripped the circuit breaker, tighten `SPEC.md`, `CONSTRAINTS.md`, or `adlc-gate` rules—do not only patch the output.
+- **Repo rule vs global skill rule:** fix project-specific drift in the repo's `CONSTRAINTS.md` / `SPEC.md`; promote a rule into `adlc-loop` or `adlc-gate` only when the same pattern repeats across **≥ 2 repos** (prevents skill bloat/overfitting).
+- **Trace hygiene:** when `.adlc/traces.jsonl` grows large, archive old lines (e.g. `.adlc/traces-YYYY-MM.jsonl`) after distilling durable lessons.
 - **Anti-overfitting rule:** whenever adding a new gate rule from a trace, verify it against golden fixtures across multiple repos (`cargo test`) before syncing the updated skill globally.
 - Finish wiki updates with:
   ```sh

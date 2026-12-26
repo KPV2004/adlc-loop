@@ -22,6 +22,9 @@ One concise sentence describing the outcome and who benefits.
 Output of `adlc-gate context --repo . --limit 180`:
 - `<path/to/file>` — reason touched or downstream consumer
 
+## Design System / Tokens (optional — UI changes only)
+Name the UI system/tokens used (e.g., Tailwind `@theme`, `design-kit`, or Astryx `@astryxdesign/cli` for React 19).
+
 ## Allowed UI Component Catalog (optional — AI Copilot / Generative UI only)
 Omit this section for non-AI-UI changes. If an AI assistant generates UI, allow-list only registered components (never raw HTML/JS):
 - `<ComponentName>` — allowed props / schema boundary

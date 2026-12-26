@@ -519,3 +519,59 @@ fn dashboard_generates_static_console_html() {
     assert!(html.contains("src/svc.ts"));
     assert!(html.contains("abc123"));
 }
+
+#[test]
+fn hooks_support_agy_payload_formats() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let repo = TempRepo::new("agy-hooks");
+
+    // PreToolUse with agy `tool_args.Path` + `Edits[*].Replacement`.
+    let mut pre = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "pre-tool"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    pre.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            br#"{"tool_args":{"Path":"src/ui.tsx","Edits":[{"Replacement":"// @ts-ignore\nexport const a = 1;"}]}}"#,
+        )
+        .unwrap();
+    let pre_out = pre.wait_with_output().unwrap();
+    assert_eq!(pre_out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&pre_out.stderr).contains("@ts-ignore"),
+        "stderr: {}",
+        String::from_utf8_lossy(&pre_out.stderr)
+    );
+
+    // PostToolUse with agy `tool_args.CommandLine` + `tool_result.exitCode`.
+    let mut post = Command::new(gate_bin())
+        .current_dir(&repo.path)
+        .args(["hook", "post-tool"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    post.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            br#"{"tool_args":{"CommandLine":"npm test"},"tool_result":{"exitCode":1,"stderr":"boom"}}"#,
+        )
+        .unwrap();
+    let post_out = post.wait_with_output().unwrap();
+    assert_eq!(post_out.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&post_out.stdout).contains("trace recorded"),
+        "stdout: {}",
+        String::from_utf8_lossy(&post_out.stdout)
+    );
+}
