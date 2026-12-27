@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,11 +25,15 @@ def normalize(row):
     names = ["release", "id"]
     if row["kind"] == "usage":
         names += ["agent", "stage", "model"]
-        for name in ("input_tokens", "output_tokens", "latency_ms"):
-            n = row.get(name)
+        for name in ("input_tokens", "output_tokens", "latency_ms", "cached_input_tokens", "cache_write_input_tokens"):
+            if name == "latency_ms" and row.get(name) is None:
+                continue
+            n = row.get(name, 0 if name.startswith("cache") else None)
             if type(n) is not int or not 0 <= n <= 10**12:
                 raise ValueError(f"invalid {name}")
             data[name] = n
+        if data["cached_input_tokens"] + data["cache_write_input_tokens"] > data["input_tokens"]:
+            raise ValueError("cached tokens exceed input tokens")
     elif row["kind"] == "resolved":
         names += ["check"]
     else:
@@ -47,11 +52,18 @@ def rate_cost(item, prices):
         return None
     rate = prices[item["model"]]
     total = Decimal(0)
-    for side in ("input", "output"):
+    for side in ("input", "output", "cached_input", "cache_write_input"):
+        n = item[side + "_tokens"]
+        if side == "input":
+            n -= item["cached_input_tokens"] + item["cache_write_input_tokens"]
+        if not n:
+            continue
+        if side not in rate:
+            return None
         value = Decimal(str(rate[side]))
         if not value.is_finite() or not 0 <= value <= 10**9:
             raise ValueError("invalid price")
-        total += item[side + "_tokens"] * value
+        total += n * value
     return total / 1000000
 
 
@@ -69,7 +81,11 @@ def report(rows, prices):
         else:
             key = tuple(event[k] for k in ("release", "agent", "stage", "model"))
             group = groups.setdefault(key, {k:event[k] for k in ("release","agent","stage","model")})
-            for field in ("input_tokens", "output_tokens", "latency_ms"):
+            if "latency_ms" not in event:
+                group["missing_latency"] = group.get("missing_latency",0) + 1
+            for field in ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_input_tokens", "latency_ms"):
+                if field not in event:
+                    continue
                 group[field] = group.get(field, 0) + event[field]
             group["calls"] = group.get("calls", 0) + 1
             cost = rate_cost(event, prices)
@@ -91,9 +107,78 @@ def events(path):
                 yield normalize(json.loads(line))
 
 
+def codex_events(thread, home):
+    """Use cumulative deltas. Repeated snapshots and replayed logs must not double count."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{32,40}", thread):
+        raise ValueError("no active Codex thread ID")
+    paths = list((home / "sessions").glob("*/*/*/rollout-*-" + thread + ".jsonl"))
+    if len(paths) != 1 or paths[0].is_symlink() or not paths[0].is_file():
+        raise ValueError("expected one regular rollout for this Codex thread")
+    previous = [0] * 4
+    model = "unknown"
+    found = False
+    with paths[0].open("rb") as stream:
+        for line in stream:
+            if not line.endswith(b"\n"):
+                break  # writer is still appending
+            if b'token_count' not in line and b'turn_context' not in line:
+                continue
+            event = json.loads(line)
+            payload = event.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            if event.get("type") == "turn_context":
+                model = payload.get("model") or "unknown"
+                continue
+            if event.get("type") != "event_msg" or payload.get("type") != "token_count":
+                continue
+            usage = (payload.get("info") or {}).get("total_token_usage")
+            if not usage:
+                continue
+            counters = [usage["input_tokens"], usage["output_tokens"],
+                        usage.get("cached_input_tokens", 0), usage.get("cache_write_input_tokens", 0)]
+            if any(type(n) is not int or n < 0 for n in counters):
+                raise ValueError("bad token counters")
+            if counters == previous:
+                continue
+            delta = [n - old for n, old in zip(counters, previous)]
+            if min(delta) < 0:
+                raise ValueError("counter reset inside session, review export before importing")
+            found = True
+            previous = counters
+            key = hashlib.sha256((thread + str(counters)).encode()).hexdigest()
+            yield normalize(dict(kind="usage", release="session", stage="session",
+                                 agent="codex", model=model, id=key, input_tokens=delta[0],
+                                 output_tokens=delta[1], cached_input_tokens=delta[2],
+                                 cache_write_input_tokens=delta[3]))
+    if not found:
+        raise ValueError("no usable token counts for current session")
+
+
+def agent_events(stream):
+    """Normalize per-call usage only, ignoring messages without usage."""
+    for line in stream:
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        usage = event.get("usage")
+        if not isinstance(usage, dict):
+            continue
+        # The adapter contract counts cache reads/writes inside total input.
+        row = {name: event[name] for name in ("id","agent","model","release","stage")}
+        row.update(kind="usage", latency_ms=event.get("latency_ms"))
+        for name in ("input_tokens","output_tokens","cached_input_tokens","cache_write_input_tokens"):
+            if name in usage:
+                row[name] = usage[name]
+        yield normalize(row)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--import", dest="source", type=Path, help="sanitized JSON Lines export")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--codex-current", action="store_true", help="count this Codex session only")
+    source.add_argument("--agent-stdin", action="store_true", help="per-call usage JSON Lines from stdin")
+    source.add_argument("--import", dest="source", type=Path, help="sanitized JSON Lines export")
     p.add_argument("--prices", type=Path, help="JSON map of model to USD per million input/output")
     p.add_argument("--json", action="store_true")
     args = p.parse_args()
@@ -107,7 +192,13 @@ def main():
     existing = {}
     active = set()
     prior = len({(event["kind"],event["id"]) for event in rows})
-    for event in rows + (list(events(args.source)) if args.source else []):
+    if args.codex_current:
+        incoming = list(codex_events(os.environ.get("CODEX_THREAD_ID", ""), Path(os.environ.get("CODEX_HOME", Path.home()/".codex"))))
+    elif args.agent_stdin:
+        incoming = list(agent_events(sys.stdin))
+    else:
+        incoming = list(events(args.source)) if args.source else []
+    for event in rows + incoming:
         key = (event["kind"], event["id"])
         if key in existing:
             if existing[key] != event:
@@ -137,6 +228,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (InvalidOperation, OSError, ValueError, TypeError, KeyError) as error:
+    except (InvalidOperation, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         print(f"observe: {error}", file=sys.stderr)
         sys.exit(2)

@@ -40,8 +40,9 @@ USAGE:
   adlc-gate memory --query TEXT [--budget N] [--ollama] [--json]
   adlc-gate orchestrate [status|run] [--plan PATH] [--worker PATH] [--jobs N] [--json]
   adlc-gate optimize <compare|apply|rollback> [options]
-  adlc-gate observe [--import EVENTS.jsonl] [--prices PRICES.json] [--json]
-  adlc-gate research --question TEXT --source FILE_OR_HTTPS [--source ...] [--offline] [--json]
+  adlc-gate monitor --source EVENTS.jsonl [--threshold N] [--recover N] [--watch N] [--json]
+  adlc-gate observe [--import EVENTS.jsonl|--codex-current|--agent-stdin] [--prices PRICES.json] [--json]
+  adlc-gate research --question TEXT [--compare MATRIX.json] --source FILE_OR_HTTPS [--source ...] [--offline] [--json]
   adlc-gate research --audit-wiki DIR [--json]
   adlc-gate panel --model LOCAL_MODEL [--port N] [--judge] [--json] < report.json
   adlc-gate benchmark --cases FILE --before CMD --after CMD [--judge CMD] [--json]
@@ -157,9 +158,10 @@ fn run_cli() -> Result<i32, String> {
             print_checks(&checks, code, json_mode);
             Ok(code)
         }
-        "research" | "benchmark" | "panel" | "observe" | "memory" | "orchestrate" | "optimize" => {
+        "research" | "benchmark" | "panel" | "observe" | "monitor" | "memory" | "orchestrate" | "optimize" => {
             let script = match sub {
                 "research" => include_str!("../skill/adlc-loop/scripts/research.py"),
+                "monitor" => include_str!("../skill/adlc-loop/scripts/monitor.py"),
                 "observe" => include_str!("../skill/adlc-loop/scripts/observe.py"),
                 "memory" => include_str!("../skill/adlc-loop/scripts/memory.py"),
                 "orchestrate" => include_str!("../skill/adlc-loop/scripts/orchestrate.py"),
@@ -264,6 +266,16 @@ fn run_cli() -> Result<i32, String> {
             if !no_state {
                 if let Err(err) = metrics::record(code, started.elapsed().as_millis(), &checks) {
                     eprintln!("warning: metrics unavailable: {err}");
+                }
+                if env::var("ADLC_CAPTURE_USAGE").as_deref() == Ok("codex") {
+                    let mut capture = process::Command::new("python3");
+                    capture.args(["-I", "-c", include_str!("../skill/adlc-loop/scripts/observe.py"), "--codex-current"]);
+                    if let Some(prices) = env::var_os("ADLC_PRICES") {
+                        capture.arg("--prices").arg(prices);
+                    }
+                    if !capture.stdout(process::Stdio::null()).status().is_ok_and(|s| s.success()) {
+                        eprintln!("warning: could not refresh Codex usage, use observe --codex-current for details");
+                    }
                 }
                 let err_detail: String = checks
                     .iter()

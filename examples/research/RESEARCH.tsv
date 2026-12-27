@@ -1,3 +1,3 @@
 #id	criterion	question	source	version	decision	check	expected
-R1	AC1	How many independent perspectives?	src/rsi.rs	0.6.0	Product, technical and architecture	Count deep jobs	3
-R2	AC2	Does one unknown require parallel work?	src/rsi.rs	0.6.0	Keep focused work inline	Read focused mode	inline
+R1	AC1	How many independent perspectives?	src/rsi.rs	0.7.0	Product, technical and architecture	Count deep jobs	3
+R2	AC2	Does one unknown require parallel work?	src/rsi.rs	0.7.0	Keep focused work inline	Read focused mode	inline

@@ -46,3 +46,33 @@ class ObserveTests(unittest.TestCase):
         self.run_event([dict(kind="feedback",release="1",id="A",topic="slow",severity="low"),
                         dict(kind="resolved",release="1",id="B",check="AC2")], 2)
         self.assertFalse((self.root/".adlc/events.jsonl").exists())
+
+    def test_codex_session_deltas_replay_and_cache_pricing(self):
+        import os
+        thread = "0" * 32
+        folder = self.root / "sessions/2026/12/27"
+        folder.mkdir(parents=True)
+        rows = [dict(type="turn_context",payload=dict(model="mock",secret="private"))]
+        for n in (10,10,22):
+            counters = dict(input_tokens=n, cached_input_tokens=n//2, output_tokens=n)
+            rows.append(dict(type="event_msg",payload=dict(type="token_count",
+                             info=dict(total_token_usage=counters))))
+        (folder/f"rollout-test-{thread}.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
+        (self.root/"prices").write_text(json.dumps({"mock":{"input":2,"output":4,"cached_input":1}}))
+        for _ in range(2):
+            data = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "--codex-current",
+                "--prices", "prices"], cwd=self.root, env=dict(os.environ, CODEX_HOME=str(self.root),
+                CODEX_THREAD_ID=thread)))
+            self.assertEqual(data["calls"], 2)
+            self.assertEqual(data["priced_usd"], "0.000121")
+            self.assertEqual(data["usage"][0]["cached_input_tokens"], 11)
+        self.assertNotIn("private", (self.root/".adlc/events.jsonl").read_text())
+
+    def test_usage_hook_ignores_message_content(self):
+        event = dict(agent="cli", stage="build", model="demo", release="test", id="1",
+                     usage=dict(input_tokens=4, output_tokens=2), text="private")
+        data = json.loads(subprocess.check_output([sys.executable,str(SCRIPT),"--agent-stdin"],
+                          cwd=self.root,input=json.dumps(event).encode()))
+        self.assertEqual(data["calls"],1)
+        self.assertEqual(data["usage"][0]["missing_latency"],1)
+        self.assertNotIn("private",(self.root/".adlc/events.jsonl").read_text())

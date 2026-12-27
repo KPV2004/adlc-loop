@@ -84,3 +84,53 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(report["sources"][0]["citations"][0]["matched"])
         self.run_cli(*args, "--cite", "a#quote=Refunds", code=1)
         self.run_cli(*args, "--cite", "unlisted#quote=Refunds", code=1)
+
+    def comparison(self, sources, rows=None, criteria=None, code=0):
+        if rows is None:
+            rows = [dict(option=name, criterion="cost", value=price, source=sources[0],
+                         quote=f"{name} cost {price}")
+                    for name, price in [("Queue", "$2"), ("Stream", "$3")]]
+        plan = dict(options=["Queue", "Stream"], criteria=criteria or ["cost"], evidence=rows)
+        (self.root / "plan.json").write_text(json.dumps(plan))
+        flags = [arg for src in sources for arg in ("--source", src)]
+        return self.run_cli("--question", "Queue or Stream?", "--compare", "plan.json",
+                            *flags, code=code)
+
+    def test_compare_cached_evidence(self):
+        cache = self.root / ".adlc/research-cache"
+        cache.mkdir(parents=True)
+        url = "https://example.invalid/price"
+        (cache / hashlib.sha256(url.encode()).hexdigest()).write_text(
+            "Price list\nQueue cost $2\nStream cost $3")
+        result = self.comparison([url])
+        self.assertTrue(result["sources"][0]["cached"])
+        cells = result["comparison"]["cells"]
+        self.assertEqual([cell["status"] for cell in cells], ["verified", "verified"])
+        self.assertEqual(cells[1]["evidence"][0]["line"], 3)
+        self.assertEqual(cells[1]["evidence"][0]["source"], url)
+        self.assertFalse(self.comparison(["https://example.invalid/missing"], code=1)["ok"])
+
+    def test_compare_uncited_conflicts(self):
+        (self.root / "pricing").write_text("Queue cost $2\nStream cost $3")
+        (self.root / "review").write_text("Claim: Queue.cost=$4\nQueue | cost | $5")
+        result = self.comparison(["pricing", "review"], code=1)
+        first, second = result["comparison"]["cells"]
+        self.assertEqual(first["status"], "conflict")
+        self.assertEqual(first["values"], ["$2", "$4", "$5"])
+        self.assertEqual(second["status"], "verified")
+
+    def test_compare_requires_coverage_and_rejects_partial_quotes(self):
+        (self.root / "pricing").write_text("Queue cost $20\nStream cost $3")
+        result = self.comparison(["pricing"], criteria=["cost", "latency"], code=1)
+        self.assertEqual([cell["status"] for cell in result["comparison"]["cells"]],
+                         ["unsupported", "missing", "verified", "missing"])
+
+    def test_compare_no_implicit_reads_or_reassigned_quotes(self):
+        (self.root / "pricing").write_text("Queue cost $2\nStream cost $3")
+        rows = [dict(option="Queue", criterion="cost", source="pricing",
+                     value="$3", quote="Stream cost $3"),
+                dict(option="Stream", criterion="cost", source="unlisted",
+                     value="$3", quote="Stream cost $3")]
+        result = self.comparison(["pricing"], rows=rows, code=1)
+        self.assertEqual([cell["status"] for cell in result["comparison"]["cells"]],
+                         ["unsupported", "unsupported"])

@@ -14,7 +14,7 @@ Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active
 ## Project tools
 - Retrieve a bounded context with `adlc-gate memory --query "<topic>" --budget 800` using offline keyword search. Read the [context guide](references/memory.md).
 - For parallel slices follow [task orchestration](references/orchestrate.md). Check dependencies, review the worker and patches, then integrate and test.
-- After releases use [usage and feedback](references/observe.md) to link incidents to checks. Review the dashboard before revising the plan.
+- For requested Codex usage tracking, use ADLC_CAPTURE_USAGE=codex on stateful runs in a private project workspace. Report the session scope and any unpriced usage. For approved health exports follow [monitoring](references/monitor.md). After releases use [usage and feedback](references/observe.md) to link incidents to checks. Review the dashboard before revising the plan.
 - For recurring failures test [project-local revisions](references/optimize.md) against independent cases. Retain the baseline for rollback.
 
 ## 6-Stage Loop

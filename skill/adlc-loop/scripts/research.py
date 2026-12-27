@@ -146,6 +146,88 @@ def analyze(src, body, question, stale_days):
                 excerpts=[s[:240] for s in snippets], status="ok")
 
 
+def comparison_plan(path):
+    plan = json.loads(local(path))
+    if not isinstance(plan, dict) or set(plan) != {"options", "criteria", "evidence"}:
+        raise ValueError("expected options, criteria and evidence")
+    for name, minimum in [("options", 2), ("criteria", 1)]:
+        labels = plan[name]
+        if (not isinstance(labels, list) or not minimum <= len(labels) <= 24
+                or any(not isinstance(v, str) or not v.strip() or len(v) > 80
+                       or v != " ".join(v.split()) for v in labels)
+                or len(set(v.casefold() for v in labels)) != len(labels)):
+            raise ValueError(f"invalid {name} labels")
+    evidence = plan["evidence"]
+    if not isinstance(evidence, list) or len(evidence) > 1024:
+        raise ValueError("expected at most 1024 evidence rows")
+    for row in evidence:
+        if (not isinstance(row, dict)
+                or set(row) != {"option", "criterion", "source", "quote", "value"}
+                or any(not isinstance(v, str) or not v.strip() or len(v) > 2048
+                       for v in row.values())
+                or row["option"] not in plan["options"]
+                or row["criterion"] not in plan["criteria"]):
+            raise ValueError("invalid comparison evidence row")
+    return plan
+
+
+def statements(body, plan):
+    """Bind a value to one named cell on a complete line, including uncited conflicts."""
+    lookup = {}
+    for option in plan["options"]:
+        for criterion in plan["criteria"]:
+            for prefix in (f"{option} {criterion} ", f"{option} | {criterion} | ",
+                           f"Claim: {option}.{criterion}="):
+                if prefix.casefold() in lookup:
+                    raise ValueError("ambiguous comparison labels, use distinct names")
+                lookup[prefix.casefold()] = (option, criterion)
+    found = []
+    for number, line in enumerate(body.splitlines(), 1):
+        text = " ".join(line.split())
+        if not text or len(text) > 2048:
+            continue
+        matchable = text[2:] if text.startswith("- ") else text
+        # Prefer the longest prefix for nested criterion names.
+        offsets = [i + 1 for i, ch in enumerate(matchable[:180]) if ch in " ="]
+        for end in reversed(offsets):
+            cell = lookup.get(matchable[:end].casefold())
+            if cell and matchable[end:].strip():
+                found.append(dict(option=cell[0], criterion=cell[1], line=number,
+                                  value=matchable[end:].strip(), quote=text))
+                break
+        if len(found) > 2048:
+            raise ValueError("too many comparison statements")
+    return found
+
+
+def compare(plan, results):
+    observed = defaultdict(list)
+    for item in results:
+        for statement in item.pop("statements", []):
+            key = (statement["option"], statement["criterion"])
+            observed[key].append(dict(source=item["source"], **statement))
+    cells = []
+    for option in plan["options"]:
+        for criterion in plan["criteria"]:
+            wanted = [row for row in plan["evidence"]
+                      if row["option"] == option and row["criterion"] == criterion]
+            evidence = observed[option, criterion]
+            values = sorted({s["value"] for s in evidence})
+            invalid = [row for row in wanted if not any(
+                row["source"] == s["source"] and row["value"] == s["value"]
+                and " ".join(row["quote"].split()) == s["quote"] for s in evidence)]
+            status = "verified"
+            if len(values) > 1:
+                status = "conflict"
+            elif not wanted:
+                status = "missing"
+            elif invalid or not values or values[0].casefold() in {"unknown", "pending", "tbd", "?", "unverified"}:
+                status = "unsupported"
+            cells.append(dict(option=option, criterion=criterion, status=status,
+                              values=values, evidence=evidence, unsupported=invalid))
+    return {"options": plan["options"], "criteria": plan["criteria"], "cells": cells}
+
+
 def collect(src, args):
     try:
         remote = not args.audit_wiki and "://" in src
@@ -154,6 +236,8 @@ def collect(src, args):
         result["origin"] = ("local" if not remote else "designated" if
                             urlsplit(src).hostname in args.official_host else "external")
         result["cached"] = remote and args.offline
+        if args.plan:
+            result["statements"] = statements(body, args.plan)
         result["rank_score"] = (len(result["themes"]) * 4 +
                                 2 * (result["origin"] == "designated") +
                                 int(result["freshness"] == "recent") -
@@ -188,6 +272,7 @@ def synthesize(results):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--question")
+    p.add_argument("--compare", type=Path, help="comparison plan JSON, with explicit sources")
     p.add_argument("--source", action="append", default=[])
     p.add_argument("--search", help="public query for discovery")
     p.add_argument("--provider", choices=["wikipedia", "crossref"], default="wikipedia")
@@ -200,6 +285,14 @@ def main():
     args = p.parse_args()
     if args.stale_days < 0 or ROOT.is_symlink():
         p.error("invalid freshness window or unsafe .adlc directory")
+    args.plan = None
+    if args.compare:
+        if args.audit_wiki:
+            p.error("comparison requires a research question")
+        try:
+            args.plan = comparison_plan(args.compare)
+        except ERRORS as exc:
+            p.error(str(exc))
     args.citations = defaultdict(list)
     for raw in args.cite:
         source, _, fragment = raw.partition("#quote=")
@@ -237,6 +330,11 @@ def main():
         if not item.get("citations") or not all(c["matched"] for c in item["citations"]):
             errors.append("citation missing or unsupported by supplied sources")
     report = synthesize(results)
+    if args.plan:
+        report["comparison"] = compare(args.plan, results)
+        for cell in report["comparison"]["cells"]:
+            if cell["status"] != "verified":
+                errors.append(f"{cell['option']} / {cell['criterion']} {cell['status']}")
     ok = not errors and all(item["status"] == "ok" for item in results)
     report.update(ok=ok, errors=errors, sources=results, question=args.question)
     if not args.audit_wiki:

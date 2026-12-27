@@ -49,13 +49,19 @@ fn operations(dir: &Path) -> String {
         } else {
             format!("USD {} · {missing} unpriced", label(&report, "priced_usd"))
         };
-        body.push_str(&format!("<div class='card'><h2>Usage and feedback</h2><div class='kpi'><strong>{calls}</strong> calls · {cost}</div>"));
+        body.push_str(&format!("<div class='card'><h2>Usage and feedback</h2><div class='kpi'><strong>{calls}</strong> usage events · {cost}</div>"));
         if let Some(JsonVal::Arr(groups)) = report.get("usage") {
             for item in groups {
                 if let JsonVal::Obj(m) = item {
-                    body.push_str(&format!("<details><summary>{} · {} · {} in / {} out</summary>{} · {} · {} ms total</details>",
-                        label(m,"agent"),label(m,"stage"),get_obj_u64(m,"input_tokens"),get_obj_u64(m,"output_tokens"),
-                        label(m,"release"),label(m,"model"),get_obj_u64(m,"latency_ms")));
+                    let latency = if get_obj_u64(m, "missing_latency") > 0 {
+                        "Latency incomplete".to_string()
+                    } else {
+                        format!("{} ms total", get_obj_u64(m, "latency_ms"))
+                    };
+                    body.push_str(&format!(
+                        "<details><summary>{} · {} · {} in / {} out</summary>{} · {} · {} cached input · {latency}</details>",
+                        label(m,"agent"), label(m,"stage"), get_obj_u64(m,"input_tokens"), get_obj_u64(m,"output_tokens"),
+                        label(m,"release"), label(m,"model"), get_obj_u64(m,"cached_input_tokens")));
                 }
             }
         }

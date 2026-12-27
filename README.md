@@ -89,6 +89,12 @@ Start with `adlc-gate memory --query "retry" --budget 800` to retrieve [cited ex
 - [Compare revisions](skill/adlc-loop/references/optimize.md) using golden cases and a holdout, then apply or roll back a local Markdown revision.
 - [Track usage and feedback](skill/adlc-loop/references/observe.md) from sanitized JSON Lines exports. Run `adlc-gate dashboard` for the current project plan, usage and unresolved issues.
 
+### Usage, monitoring and comparison in 0.7
+
+- Capture current-thread token counters with `adlc-gate observe --codex-current`. For automatic refresh set `ADLC_CAPTURE_USAGE=codex` before running stateful gates. See [pricing and privacy](skill/adlc-loop/references/observe.md).
+- Read a sanitized health export with `adlc-gate monitor --source checks.jsonl`. Import the resulting transitions as described in [monitoring](skill/adlc-loop/references/monitor.md).
+- Compare products or architecture options with a common set of [evidence-backed criteria](skill/adlc-loop/references/engine.md). Missing or conflicting structured evidence blocks a comparison.
+
 ## Install
 
 ### Option A: One-line script (macOS / Linux)
