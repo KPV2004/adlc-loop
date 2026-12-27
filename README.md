@@ -70,7 +70,7 @@ Use `lessons --query "write races"` for prior work in ~/wiki/wiki, or pass `--wi
 
 ### Research, evaluation and feedback
 
-The Rust binary embeds three optional Python helpers. They need Python 3.9+ and its standard library. Existing Rust checks remain standalone. Keep .adlc private, including dashboard snapshots, cached sources, and model output.
+The Rust binary embeds optional Python helpers. They need Python 3.9+ and its standard library. Existing Rust checks remain standalone. Keep .adlc private, including dashboard snapshots, cached sources, and model output.
 
 ```sh
 mkdir -p .adlc
@@ -80,6 +80,14 @@ adlc-gate dashboard
 ```
 
 Use the [source guide](skill/adlc-loop/references/engine.md) for public HTTPS, search, wiki audits and optional parallel Ollama reviews. The [benchmark guide](skill/adlc-loop/references/benchmark.md) covers paired behavioral checks, the judge protocol and interpreting regressions. The offline console reads the latest comparison, metrics, research history and wiki matches. For the current evaluation snapshot use RESEARCH.tsv and .adlc/actual.tsv in the project root.
+
+### Project workflow in 0.6
+
+Start with `adlc-gate memory --query "retry" --budget 800` to retrieve [cited excerpts](skill/adlc-loop/references/memory.md) offline. The default workflow needs no model server. Search and context estimates do not measure billed tokens.
+
+- [Plan and coordinate changes](skill/adlc-loop/references/orchestrate.md) in isolated Git worktrees. Review patches before integration.
+- [Compare revisions](skill/adlc-loop/references/optimize.md) using golden cases and a holdout, then apply or roll back a local Markdown revision.
+- [Track usage and feedback](skill/adlc-loop/references/observe.md) from sanitized JSON Lines exports. Run `adlc-gate dashboard` for the current project plan, usage and unresolved issues.
 
 ## Install
 

@@ -38,6 +38,90 @@ fn local_json(path: &Path) -> Option<BTreeMap<String, JsonVal>> {
     }
 }
 
+fn operations(dir: &Path) -> String {
+    let mut body = String::new();
+    let label = |m: &BTreeMap<String, JsonVal>, key: &str| escape_html(&get_obj_str(m, key));
+    if let Some(report) = local_json(&dir.join("observations.json")) {
+        let calls = get_obj_u64(&report, "calls");
+        let missing = get_obj_u64(&report, "unpriced");
+        let cost = if missing >= calls {
+            "Rate unavailable".to_string()
+        } else {
+            format!("USD {} · {missing} unpriced", label(&report, "priced_usd"))
+        };
+        body.push_str(&format!("<div class='card'><h2>Usage and feedback</h2><div class='kpi'><strong>{calls}</strong> calls · {cost}</div>"));
+        if let Some(JsonVal::Arr(groups)) = report.get("usage") {
+            for item in groups {
+                if let JsonVal::Obj(m) = item {
+                    body.push_str(&format!("<details><summary>{} · {} · {} in / {} out</summary>{} · {} · {} ms total</details>",
+                        label(m,"agent"),label(m,"stage"),get_obj_u64(m,"input_tokens"),get_obj_u64(m,"output_tokens"),
+                        label(m,"release"),label(m,"model"),get_obj_u64(m,"latency_ms")));
+                }
+            }
+        }
+        if let Some(JsonVal::Arr(items)) = report.get("open") {
+            body.push_str(&format!(
+                "<h3>Open issues · {} open, {} resolved</h3>",
+                items.len(),
+                get_obj_u64(&report, "resolved")
+            ));
+            for item in items {
+                if let JsonVal::Obj(m) = item {
+                    body.push_str(&format!(
+                        "<p>{} · {} · {}</p>",
+                        label(m, "severity"),
+                        label(m, "release"),
+                        label(m, "action")
+                    ));
+                }
+            }
+        }
+        body.push_str("</div>");
+    }
+    if let Some(report) = local_json(&dir.join("plan.json")) {
+        if let Some(JsonVal::Arr(items)) = report.get("tasks") {
+            let done = items
+                .iter()
+                .filter(|i| matches!(i,JsonVal::Obj(m) if get_obj_str(m,"status")=="done"))
+                .count();
+            body.push_str(&format!("<div class='card'><h2>Project progress</h2><div class='kpi'><strong>{done}/{}</strong> integrated</div>",items.len()));
+            for item in items {
+                if let JsonVal::Obj(m) = item {
+                    let status = label(m, "status");
+                    let deps = match m.get("depends_on") {
+                        Some(JsonVal::Arr(ids)) => ids
+                            .iter()
+                            .filter_map(|v| match v {
+                                JsonVal::Str(id) => Some(escape_html(id)),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        _ => String::new(),
+                    };
+                    body.push_str(&format!(
+                        "<details><summary>{} · {}</summary>{}<br>Dependencies · {}</details>",
+                        label(m, "id"),
+                        if status.is_empty() {
+                            "pending"
+                        } else {
+                            &status
+                        },
+                        label(m, "goal"),
+                        if deps.is_empty() { "none" } else { &deps }
+                    ));
+                }
+            }
+            body.push_str("</div>");
+        }
+    }
+    if body.is_empty() {
+        body
+    } else {
+        format!("<section class='grid'>{body}</section>")
+    }
+}
+
 fn performance(dir: &Path) -> String {
     #[derive(Default)]
     struct Runs {
@@ -343,6 +427,7 @@ pub fn build_dashboard(
     };
 
     let dir = state_path.parent().unwrap_or_else(|| Path::new(".adlc"));
+    let activity = operations(dir);
     let agents = performance(dir);
     let evidence = research(dir);
     let wiki = knowledge(dir);
@@ -426,6 +511,7 @@ pub fn build_dashboard(
     </div>
   </section>
 
+  {activity}
   <section class="grid">
     <div class="card"><h2>Agent performance</h2>{agents}</div>
     <div class="card"><h2>Evidence &amp; evaluations</h2>{evidence}<h3>Knowledge links</h3>{wiki}</div>

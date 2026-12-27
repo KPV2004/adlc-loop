@@ -11,6 +11,12 @@ Chain existing skills and local tools through 6 stages with **all deterministic 
 Run `adlc-gate doctor` once per repo/session (`index-code` and `ui-journey` are built straight into `adlc-gate` in pure Rust; optional external tools: `markitdown`, `obscura`, `cs`, `wiki.py`).
 Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active stage/slice after `/compact` or switching agents (`agy` ↔ `claude` ↔ `opencode`). Multi-agent lifecycle hooks setup: [hooks-guide.md](references/hooks-guide.md) ([hooks-agy.json](references/hooks-agy.json), [hooks-claude.json](references/hooks-claude.json)).
 
+## Project tools
+- Retrieve a bounded context with `adlc-gate memory --query "<topic>" --budget 800` using offline keyword search. Read the [context guide](references/memory.md).
+- For parallel slices follow [task orchestration](references/orchestrate.md). Check dependencies, review the worker and patches, then integrate and test.
+- After releases use [usage and feedback](references/observe.md) to link incidents to checks. Review the dashboard before revising the plan.
+- For recurring failures test [project-local revisions](references/optimize.md) against independent cases. Retain the baseline for rollback.
+
 ## 6-Stage Loop
 
 ### 1. Context, Research & Spec ("No Spec, No Build")
@@ -18,7 +24,7 @@ Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active
 - When a codebase exists, build/cache the code graph once: `adlc-gate context --repo <repo_root> --limit 180` (saves `.adlc/code-graph.json` and prints top hubs). Use `--refresh` only after structural file/export changes.
 - For raw docs or web pages: `~/.local/bin/markitdown <file> -o out.md` (do **not** use `2>&1` due to `onnxruntime` stderr warnings) or `~/.local/bin/obscura fetch --dump markdown`. Use Context7 MCP (`mcp.context7.com/mcp`) for version-specific library docs.
 - Before drafting the spec, use the [research guide](references/research.md) when a product or technical uncertainty could change the approach. Choose local, focused or deep research by decision impact, independently of agent dispatch. Search prior work with `adlc-gate lessons --query "<topic>" --json` and verify hits against current project evidence. For research-only requests, return findings and proposed checks here.
-- For source collection follow [the engine guide](references/engine.md). Save the JSON report privately. Use the host researchers or the optional local Ollama panel for deep work. Review conflicting evidence before making a recommendation.
+- For source collection follow [the engine guide](references/engine.md). Save the JSON report privately. Use host researchers for deep work. Do not start a model server, run local inference or send project data to another provider unless the user explicitly requests it. Review conflicting evidence before making a recommendation.
 - **If the task touches frontend / UI:** capture **baseline (`before`) screenshots** in the real app/browser *before* editing any UI code (same viewport/theme/locale you will verify in Stage 4).
 - Delegate to `spec-driven-development` + `constraint-driven-development` to author `SPEC.md` (from [spec-template.md](references/spec-template.md)) and `CONSTRAINTS.md`.
 - Validate: `adlc-gate spec-check --spec SPEC.md`. For focused or deep builds, record testable decisions in RESEARCH.tsv per the guide and run `adlc-gate research-check --json` before planning.

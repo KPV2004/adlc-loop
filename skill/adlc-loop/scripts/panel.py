@@ -5,6 +5,29 @@ import http.client
 import json
 import os
 import sys
+import time
+import uuid
+from pathlib import Path
+
+
+def record_usage(raw, args, instruction):
+    keys = ("prompt_eval_count", "eval_count", "total_duration")
+    if any(type(raw.get(key)) is not int or raw[key] < 0 for key in keys):
+        return
+    root = Path(".adlc")
+    path = root / "events.jsonl"
+    if root.is_symlink() or path.is_symlink():
+        raise ValueError("unexpected telemetry symlink")
+    root.mkdir(exist_ok=True)
+    stage = "judge" if args.judge else "research"
+    role = next((job["role"] for job in json.loads(os.environ["ADLC_RESEARCH_PLAN"])["spawn"]
+                 if instruction.startswith(job["goal"])), "judge" if args.judge else "synthesis")
+    event = dict(kind="usage", id=uuid.uuid4().hex, at=int(time.time()),
+                 release=os.environ.get("ADLC_RELEASE", "local"), agent=role,
+                 model=args.model, stage=stage, input_tokens=raw[keys[0]],
+                 output_tokens=raw[keys[1]], latency_ms=raw[keys[2]] // 1000000)
+    with path.open("a", encoding="utf8") as out:
+        out.write(json.dumps(event) + "\n")
 
 
 def generate(args, instruction, data, schema):
@@ -21,7 +44,9 @@ def generate(args, instruction, data, schema):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"local Ollama returned {response.status}, check installed model")
-        answer = json.loads(json.loads(response.read())["response"])
+        raw = json.loads(response.read())
+        record_usage(raw, args, instruction)
+        answer = json.loads(raw["response"])
     finally:
         conn.close()
     if not isinstance(answer, dict):

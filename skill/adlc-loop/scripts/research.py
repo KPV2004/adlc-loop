@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import socket
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 LIMIT = 2_000_000
 ROOT = Path(".adlc")
@@ -97,7 +97,18 @@ def fetch(url, offline):
     return body
 
 
-def discover(query, offline):
+def discover(query, offline, provider):
+    if provider == "crossref":
+        endpoint = "https://api.crossref.org/works?" + urlencode({"query": query, "rows": 3})
+        data = json.loads(fetch(endpoint, offline))
+        message = data.get("message") if isinstance(data, dict) else None
+        items = message.get("items") if isinstance(message, dict) else None
+        if not isinstance(items, list):
+            raise ValueError("unexpected Crossref response")
+        return ["https://api.crossref.org/works/" + quote(item["DOI"], safe="/")
+                for item in items[:3] if isinstance(item, dict)
+                and isinstance(item.get("DOI"), str)
+                and re.fullmatch(r"10[.]\d{4,9}/[^\s]+", item["DOI"])]
     endpoint = "https://en.wikipedia.org/w/api.php?" + urlencode({
         "action": "opensearch", "format": "json", "limit": 3, "search": query})
     data = json.loads(fetch(endpoint, offline))
@@ -143,6 +154,14 @@ def collect(src, args):
         result["origin"] = ("local" if not remote else "designated" if
                             urlsplit(src).hostname in args.official_host else "external")
         result["cached"] = remote and args.offline
+        result["rank_score"] = (len(result["themes"]) * 4 +
+                                2 * (result["origin"] == "designated") +
+                                int(result["freshness"] == "recent") -
+                                int(result["freshness"] in {"stale", "future"}))
+        if src in args.citations:
+            normalized = " ".join(body.split())
+            result["citations"] = [{"quote": q, "matched": q in normalized}
+                                   for q in args.citations[src]]
         return result
     except ERRORS as exc:
         return dict(source=src, status="error", error=str(exc))
@@ -170,7 +189,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--question")
     p.add_argument("--source", action="append", default=[])
-    p.add_argument("--search", help="public query for Wikipedia OpenSearch")
+    p.add_argument("--search", help="public query for discovery")
+    p.add_argument("--provider", choices=["wikipedia", "crossref"], default="wikipedia")
+    p.add_argument("--cite", action="append", default=[], metavar="SOURCE#quote=TEXT")
     p.add_argument("--official-host", action="append", default=[])
     p.add_argument("--offline", action="store_true")
     p.add_argument("--audit-wiki", type=Path)
@@ -179,6 +200,12 @@ def main():
     args = p.parse_args()
     if args.stale_days < 0 or ROOT.is_symlink():
         p.error("invalid freshness window or unsafe .adlc directory")
+    args.citations = defaultdict(list)
+    for raw in args.cite:
+        source, _, fragment = raw.partition("#quote=")
+        if not source or not fragment.strip() or args.audit_wiki:
+            p.error("provide --cite SOURCE#quote=TEXT with a research question")
+        args.citations[source].append(" ".join(fragment.split()))
     sources = args.source
     errors = []
     if args.audit_wiki:
@@ -194,7 +221,7 @@ def main():
             p.error("provide a question and at most 24 sources")
         if args.search:
             try:
-                sources.extend(discover(args.search, args.offline))
+                sources.extend(discover(args.search, args.offline, args.provider))
             except ERRORS as exc:
                 errors.append(str(exc))
     if not sources and not errors:
@@ -203,6 +230,12 @@ def main():
         p.error("credential-bearing URLs are unsupported")
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda src: collect(src, args), dict.fromkeys(sources)))
+    if not args.audit_wiki:
+        results.sort(key=lambda item: -item.get("rank_score", -2))
+    for src in args.citations:
+        item = next((item for item in results if item["source"] == src), {})
+        if not item.get("citations") or not all(c["matched"] for c in item["citations"]):
+            errors.append("citation missing or unsupported by supplied sources")
     report = synthesize(results)
     ok = not errors and all(item["status"] == "ok" for item in results)
     report.update(ok=ok, errors=errors, sources=results, question=args.question)

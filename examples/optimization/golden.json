@@ -1,0 +1,6 @@
+[
+  {"id":"greeting","input":"hello","expected":"Hello!"},
+  {"id":"order","input":"Order #0021","expected":"Order #0021","hint":"Preserve order IDs exactly."},
+  {"id":"repeat","input":"Order #0108","expected":"Order #0108","hint":"Preserve order IDs exactly."},
+  {"id":"unknown","input":"unsupported","expected":"Please clarify.","hint":"Ask for clarification on unsupported requests."}
+]

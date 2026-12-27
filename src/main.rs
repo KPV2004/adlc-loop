@@ -37,6 +37,10 @@ Deterministic gate and tool-wrapper core for the adlc-loop orchestrator skill.
 
 USAGE:
   adlc-gate run [--research PATH --actual PATH] [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--no-state] [--json]
+  adlc-gate memory --query TEXT [--budget N] [--ollama] [--json]
+  adlc-gate orchestrate [status|run] [--plan PATH] [--worker PATH] [--jobs N] [--json]
+  adlc-gate optimize <compare|apply|rollback> [options]
+  adlc-gate observe [--import EVENTS.jsonl] [--prices PRICES.json] [--json]
   adlc-gate research --question TEXT --source FILE_OR_HTTPS [--source ...] [--offline] [--json]
   adlc-gate research --audit-wiki DIR [--json]
   adlc-gate panel --model LOCAL_MODEL [--port N] [--judge] [--json] < report.json
@@ -153,9 +157,13 @@ fn run_cli() -> Result<i32, String> {
             print_checks(&checks, code, json_mode);
             Ok(code)
         }
-        "research" | "benchmark" | "panel" => {
+        "research" | "benchmark" | "panel" | "observe" | "memory" | "orchestrate" | "optimize" => {
             let script = match sub {
                 "research" => include_str!("../skill/adlc-loop/scripts/research.py"),
+                "observe" => include_str!("../skill/adlc-loop/scripts/observe.py"),
+                "memory" => include_str!("../skill/adlc-loop/scripts/memory.py"),
+                "orchestrate" => include_str!("../skill/adlc-loop/scripts/orchestrate.py"),
+                "optimize" => include_str!("../skill/adlc-loop/scripts/optimize.py"),
                 "panel" => include_str!("../skill/adlc-loop/scripts/panel.py"),
                 _ => include_str!("../skill/adlc-loop/scripts/benchmark.py"),
             };

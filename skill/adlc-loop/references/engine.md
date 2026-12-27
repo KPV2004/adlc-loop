@@ -21,7 +21,7 @@ Optional `--search "public topic"` sends only that query to the English Wikipedi
 
 ## Local model review
 
-When the host cannot delegate, a local Ollama server can run three separate prompts concurrently using one installed model and reconcile them in a fourth request. Use a local-only server with cloud access disabled. Pick up to six short sources. Run these commands after creating .adlc and setting MODEL to the installed model name.
+Only when explicitly requested by the user, a local Ollama server can run three separate prompts concurrently using one installed model and reconcile them in a fourth request. Use a local-only server with cloud access disabled. Pick up to six short sources. Run these commands after creating .adlc and setting MODEL to the installed model name.
 
 ```sh
 adlc-gate research --question "How is research routed?" --source examples/research/SPEC.md --source examples/research/RESEARCH.tsv --offline --json > .adlc/report.json
@@ -31,3 +31,14 @@ adlc-gate panel --model "$MODEL" --json < .adlc/report.json > .adlc/panel.json
 The client uses 127.0.0.1 port 11434 by default. Set --port for a dedicated instance. The model must support structured JSON. Each perspective receives the same bounded excerpts. Reviewers check citations and resolve disagreements using the full sources. The three perspectives share a model and may share errors.
 
 For a trusted local judge use the benchmark flag `--judge "adlc-gate panel --judge --model $MODEL"` and a sufficient timeout. Keep inputs short and free of sensitive data. Treat a judge score as supporting evidence only.
+
+## Publication discovery and citation checks
+
+```sh
+adlc-gate research --question "What are the reported metrics?" --provider crossref --search "software regression detection" --json
+adlc-gate research --question "How are retries limited?" --source SPEC.md --cite 'SPEC.md#quote=three retries' --offline --json
+```
+
+The optional crossref provider uses the [Crossref works API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) and collects metadata records for up to three DOI matches. Full text and peer-review status require separate review. Wikipedia remains the default. Search reports rank successful sources by four points per matched question term, two for reviewer-designated hosts, one for recent dates and a one-point penalty for stale or future dates. Ties preserve input order.
+
+Repeat --cite to verify multiple passages. Supply the exact source path or URL already included in the run, followed by #quote= and a case-sensitive excerpt. The check collapses whitespace in the collected text and the quote. Missing sources or absent excerpts fail the run. A matched quote establishes only textual presence. Verify meaning, provenance and version independently. Keep private quotes out of shell history.

@@ -63,3 +63,24 @@ class ResearchTests(unittest.TestCase):
         data = self.run_cli("--audit-wiki", ".")
         self.assertEqual(data["duplicates"], [["projects/test.md", "topics/test.md"]])
         self.assertFalse((self.root / ".adlc").exists())
+
+    def test_crossref_cached(self):
+        cache = self.root / ".adlc/research-cache"
+        cache.mkdir(parents=True)
+        endpoint = "https://api.crossref.org/works?query=demo&rows=3"
+        src = "https://api.crossref.org/works/10.1000/topic"
+        data = {"message": {"items": [{"DOI": "10.1000/topic"}, {"DOI": "../../foo"}]}}
+        for url, raw in [(endpoint, json.dumps(data)), (src, "Example metadata")]:
+            (cache / hashlib.sha256(url.encode()).hexdigest()).write_text(raw)
+        report = self.run_cli("--question", "topic", "--search", "demo", "--provider", "crossref")
+        self.assertEqual([s["source"] for s in report["sources"]], [src])
+
+    def test_citation_verification_and_ranking(self):
+        (self.root / "a").write_text("intro")
+        (self.root / "b").write_text("Refunds   are\nallowed.")
+        args = ["--question", "Refunds", "--source", "a", "--source", "b"]
+        report = self.run_cli(*args, "--cite", "b#quote=Refunds are allowed.")
+        self.assertEqual(report["sources"][0]["source"], "b")
+        self.assertTrue(report["sources"][0]["citations"][0]["matched"])
+        self.run_cli(*args, "--cite", "a#quote=Refunds", code=1)
+        self.run_cli(*args, "--cite", "unlisted#quote=Refunds", code=1)
