@@ -14,9 +14,14 @@ One concise sentence describing the outcome and who benefits.
 - Explicitly list what is out of scope for this slice.
 
 ## Acceptance Criteria
-- [ ] Observable, testable behavior #1
-- [ ] Observable, testable behavior #2
-- [ ] Edge / error / empty state behavior (if applicable)
+- [ ] AC1 — Observable, testable behavior #1
+- [ ] AC2 — Observable, testable behavior #2
+- [ ] AC3 — Edge / error / empty state behavior (if applicable)
+
+## Research (optional, omit for routine edits)
+- R1 — <question> → <decision and reason>. Evidence: <path or URL, version/date>.
+  Verify with <acceptance criterion ID and observable prediction>. Revisit if <condition>.
+  Open: <unknown and affected slice, or none>. Link detailed findings if needed.
 
 ## Blast Radius
 Output of `adlc-gate context --repo . --limit 180`:

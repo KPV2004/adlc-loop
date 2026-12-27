@@ -1,6 +1,6 @@
 ---
 name: adlc-loop
-description: Lightweight 6-stage ADLC/ASDLC orchestrator that drives spec, plan, build, 3-tier verification gates (via the `adlc-gate` Rust core), review, and wiki feedback loop without duplicating existing skills.
+description: Lightweight 6-stage ADLC/ASDLC orchestrator that drives research, spec, plan, build, 3-tier verification gates (via the `adlc-gate` Rust core), review, and wiki feedback loop without duplicating existing skills.
 ---
 
 # adlc-loop
@@ -13,17 +13,20 @@ Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active
 
 ## 6-Stage Loop
 
-### 1. Context & Spec ("No Spec, No Build")
+### 1. Context, Research & Spec ("No Spec, No Build")
 - Read `~/wiki/wiki/index.md` and `wiki/projects/<repo>.md` (if present).
-- Build/cache the code graph once: `adlc-gate context --repo <repo_root> --limit 180` (saves `.adlc/code-graph.json` and prints top hubs). Use `--refresh` only after structural file/export changes.
+- When a codebase exists, build/cache the code graph once: `adlc-gate context --repo <repo_root> --limit 180` (saves `.adlc/code-graph.json` and prints top hubs). Use `--refresh` only after structural file/export changes.
 - For raw docs or web pages: `~/.local/bin/markitdown <file> -o out.md` (do **not** use `2>&1` due to `onnxruntime` stderr warnings) or `~/.local/bin/obscura fetch --dump markdown`. Use Context7 MCP (`mcp.context7.com/mcp`) for version-specific library docs.
+- Before drafting the spec, use the [research guide](references/research.md) when a product or technical uncertainty could change the approach. Choose local, focused or deep research by decision impact, independently of agent dispatch. Search prior work with `adlc-gate lessons --query "<topic>" --json` and verify hits against current project evidence. For research-only requests, return findings and proposed checks here.
+- For source collection follow [the engine guide](references/engine.md). Save the JSON report privately. Use the host researchers or the optional local Ollama panel for deep work. Review conflicting evidence before making a recommendation.
 - **If the task touches frontend / UI:** capture **baseline (`before`) screenshots** in the real app/browser *before* editing any UI code (same viewport/theme/locale you will verify in Stage 4).
 - Delegate to `spec-driven-development` + `constraint-driven-development` to author `SPEC.md` (from [spec-template.md](references/spec-template.md)) and `CONSTRAINTS.md`.
-- Validate: `adlc-gate spec-check --spec SPEC.md`.
+- Validate: `adlc-gate spec-check --spec SPEC.md`. For focused or deep builds, record testable decisions in RESEARCH.tsv per the guide and run `adlc-gate research-check --json` before planning.
 - **STOP & ASK** the user to confirm `SPEC.md` and `CONSTRAINTS.md` before writing production code.
 
 ### 2. Plan & Slice
 - Delegate to `planning-and-task-breakdown` to write thin, verifiable slices in `PLAN.md` (from [plan-template.md](references/plan-template.md)).
+- For each research-backed criterion, put its ID and a reproducible check in the matching plan row. Resolve blocking unknowns before building the affected slice.
 - **STOP & ASK** if scope, risk, or blast radius exceeds the approved `SPEC.md`.
 
 ### 3. Build
@@ -32,6 +35,8 @@ Check `.adlc/state.json` via `adlc-gate hook session-start` to resume the active
 - Keep commits small and aligned to one slice.
 
 ### 4. 3-Tier Verify Gates
+For research-backed builds add `--research RESEARCH.tsv --actual .adlc/actual.tsv` to the Stage 4 run below. Generate fresh observations inside the project test command. Compare each research prediction to the actual result. If contradicted, reopen that question and investigate the mismatch. Preserve approved criteria and fix the implementation when the check is valid. Keep retry limits and approvals intact.
+For behavioral changes compare the same cases on baseline and candidate per [benchmark.md](references/benchmark.md). Require deterministic checks even when an optional judge is used. Inspect regressions individually.
 Follow [gate-checklist.md](references/gate-checklist.md):
 1. **Deterministic (via `adlc-gate`):**
    ```sh
@@ -63,10 +68,14 @@ Check risk tier via `adlc-gate risk --base HEAD --json` and apply this checkpoin
 | **High risk** | `auth`, `schema`, `migration`, `payment`, `billing`, `security`, `.env`, or hub with `backlinks >= 3` | **Mandatory STOP & ASK** before building | **Mandatory STOP & ASK** with full evidence |
 
 - Run a fresh-context subagent review using `code-review-and-quality` against `SPEC.md`, the diff, and the blast-radius list from Stage 1.
+- Have the reviewer check that evidence applies to this version and that each linked test actually exercises the predicted failure. Report unverified claims explicitly.
 - Summarize: gate exit codes, risk tier, test output, UX/UI evidence (`REVIEW.md` + before/after screenshots if frontend), security status (`pass`/`fail`/`skipped`), and remaining risks.
 - Always obtain human confirmation before merging to main, pushing releases, or running global `skillshare` sync.
 
 ### 6. Feedback Loop (Outer RSI Loop)
+- Run `adlc-gate metrics --json` with the same ADLC_AGENT label as verification. Cross-check recurrent failures against traces. Apply one supported improvement in the next local plan, then compare pass counts and duration over comparable runs. Discard ineffective changes.
+- For durable research decisions, retain the source, applicable version, observed test result and when to revisit in the wiki. Keep speculative options out of established project facts.
+- Inspect the local dashboard. Save `lessons --json` output to `.adlc/lessons.json` when reviewing prior work. Audit the wiki with `adlc-gate research --audit-wiki ~/wiki/wiki --json` before promoting a cross-project rule. Resolve conflicting claims from original sources.
 - Inspect recurring failures via `adlc-gate trace --tail 20` and delegate to `llm-wiki`: record durable decisions, gotchas, or hard-won fixes in `~/wiki`.
 - **Repo rule vs global skill rule:** fix project-specific drift in the repo's `CONSTRAINTS.md` / `SPEC.md`; promote a rule into `adlc-loop` or `adlc-gate` only when the same pattern repeats across **≥ 2 repos** (prevents skill bloat/overfitting).
 - **Trace hygiene:** when `.adlc/traces.jsonl` grows large, archive old lines (e.g. `.adlc/traces-YYYY-MM.jsonl`) after distilling durable lessons.
@@ -78,15 +87,17 @@ Check risk tier via `adlc-gate risk --base HEAD --json` and apply this checkpoin
   then commit the wiki changes.
 
 ## Subagent & Shared Graph Protocol
-Before delegating, run `adlc-gate dispatch [--slices N] [--ui] --json` to decide **inline vs subagent**:
+For research run `adlc-gate dispatch --research <local|focused|deep> --json`. In deep mode launch the listed Product, Technical and Architecture researchers concurrently using the host agent tools. Give each the shared question and constraints. Follow the returned contract and synthesize once. When parallel agents are unavailable, cover the three perspectives inline and disclose this fallback.
+
+For implementation and review run `adlc-gate dispatch [--slices N] [--ui] --json` to decide **inline vs subagent**:
 - **`mode: "inline"`** (`<= 2` files, 1 slice, non-UI, low risk): do it directly in the main agent.
 - **`mode: "subagents"`**: spawn only the listed roles (`researcher`, `implementer`, `ui-verifier`, `reviewer`).
 
-Share context by **artifact + graph subset**, never by re-reading the whole repo or forwarding long chat history:
+Include the relevant evidence excerpt in the spec for implementers and reviewers. Share context by **artifact + graph subset**, never by re-reading the whole repo or forwarding long chat history:
 - **Orchestrator (main):** owns the 6 stages, user checkpoints, and is the **single writer** to `~/wiki`.
-- **Researcher (read-only):** reads `~/wiki/wiki/projects/<repo>.md` and builds `.adlc/code-graph.json` once via `adlc-gate context`.
+- **Researcher (read-only):** reads `~/wiki/wiki/projects/<repo>.md` and uses the shared code graph. Returns focused findings per the research guide to the orchestrator without editing project files.
 - **Implementer (isolated branch/worktree):** receives only `SPEC.md`, the active `PLAN.md` slice, and `adlc-gate context --file <target> --depth 1` (`read_list`).
-- **Reviewer (fresh-context, read-only):** receives only `git diff`, `SPEC.md`, and backlinks from `adlc-gate context --file <target>`.
+- **Reviewer (fresh-context, read-only):** receives `git diff`, `SPEC.md`, the relevant plan row, linked test or manual procedure, observed results, and backlinks from `adlc-gate context --file <target>`.
 - **UI Verifier (frontend / UI only):** opens the real browser, captures matching before/after screenshots, runs `ui-journey-review`, and returns `REVIEW.md` + journey canvas link.
 - Subagents return any new gotchas/decisions as a short **Durable Findings** list; the Orchestrator files them into `~/wiki` in Stage 6.
 

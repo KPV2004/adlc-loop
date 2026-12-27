@@ -762,3 +762,51 @@ pub fn dispatch_plan(
 
     (0, out)
 }
+
+/// The host orchestrator executes this plan. No agents or network requests run in the CLI.
+pub fn research_dispatch(depth: &str, json_mode: bool) -> Result<String, String> {
+    let task = match depth {
+        "local" => "Check nearby code, tests and wiki notes for established behavior.",
+        "focused" => "Resolve one uncertainty using a version-matched primary source or a reproduction.",
+        "deep" => "Give all researchers the same decision question, constraints and project context.",
+        _ => return Err("expected --research local, focused or deep".into()),
+    };
+    let jobs: &[(&str, &str)] = if depth == "deep" {
+        &[
+            ("product", "Identify the affected user, evidence of need and a measurable success criterion."),
+            ("technical", "Check current code and pinned dependencies against primary docs. Propose a reproduction."),
+            ("architecture", "Compare viable designs and the status quo on cost, compatibility, risk and rollback."),
+        ]
+    } else {
+        &[]
+    };
+    let parallel = !jobs.is_empty();
+    let mode = if parallel { "subagents" } else { "inline" };
+    let contract = "Return findings with source path or URL, version/date, counterevidence, unknowns and a falsifiable check.";
+    let synthesis = "Orchestrator only: reconcile findings, flag unresolved conflicts and link each decision to a criterion and test.";
+    if json_mode {
+        let spawn = jobs
+            .iter()
+            .map(|(role, goal)| {
+                format!(
+                    r#"{{"role":{},"read_only":true,"goal":{}}}"#,
+                    quote(role),
+                    quote(goal)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        Ok(format!(
+            r#"{{"ok":true,"depth":{},"mode":{},"parallel":{parallel},"task":{},"spawn":[{spawn}],"contract":{},"synthesis":{}}}"#,
+            quote(depth), quote(mode), quote(task), quote(contract), quote(synthesis)
+        ))
+    } else {
+        let mut lines = vec![format!("Research {depth} ({mode}, parallel={parallel}) — {task}")];
+        for (role, goal) in jobs {
+            lines.push(format!("  - {role} (read-only) — {goal}"));
+        }
+        lines.push(contract.into());
+        lines.push(synthesis.into());
+        Ok(lines.join("\n"))
+    }
+}

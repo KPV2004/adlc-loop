@@ -1,8 +1,11 @@
 mod checks;
 mod dashboard;
+mod evidence;
 mod graph;
 mod indexer;
 mod json;
+mod lessons;
+mod metrics;
 mod rsi;
 mod sha256;
 mod tools;
@@ -33,7 +36,16 @@ adlc-gate {VERSION}
 Deterministic gate and tool-wrapper core for the adlc-loop orchestrator skill.
 
 USAGE:
-  adlc-gate run [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--no-state] [--json]
+  adlc-gate run [--research PATH --actual PATH] [--spec PATH] [--base REF] [--cmd CMD] [--skip-diff] [--no-state] [--json]
+  adlc-gate research --question TEXT --source FILE_OR_HTTPS [--source ...] [--offline] [--json]
+  adlc-gate research --audit-wiki DIR [--json]
+  adlc-gate panel --model LOCAL_MODEL [--port N] [--judge] [--json] < report.json
+  adlc-gate benchmark --cases FILE --before CMD --after CMD [--judge CMD] [--json]
+  adlc-gate research-check [--research PATH] [--spec PATH] [--json]
+  adlc-gate eval --actual PATH [--research PATH] [--spec PATH] [--json]
+  adlc-gate dispatch --research local|focused|deep [--json]
+  adlc-gate lessons --query TERM [--wiki DIR] [--json]
+  adlc-gate metrics [--json]
   adlc-gate spec-check [--spec PATH] [--json]
   adlc-gate diff-check [--base REF] [--json]
   adlc-gate blast-radius [--repo PATH] [--limit N] [--json]
@@ -141,7 +153,32 @@ fn run_cli() -> Result<i32, String> {
             print_checks(&checks, code, json_mode);
             Ok(code)
         }
-        "run" => {
+        "research" | "benchmark" | "panel" => {
+            let script = match sub {
+                "research" => include_str!("../skill/adlc-loop/scripts/research.py"),
+                "panel" => include_str!("../skill/adlc-loop/scripts/panel.py"),
+                _ => include_str!("../skill/adlc-loop/scripts/benchmark.py"),
+            };
+            let mut python = process::Command::new("python3");
+            if sub == "panel" {
+                python.env("ADLC_RESEARCH_PLAN", rsi::research_dispatch("deep", true)?);
+            }
+            let status = python.args(["-I", "-c", script]).args(&args[1..]).status()
+                .map_err(|e| format!("{sub} requires Python 3: {e}"))?;
+            Ok(status.code().unwrap_or(2))
+        }
+        "lessons" => lessons::cli(&args[1..]),
+        "metrics" => {
+            if args[1..].iter().any(|a| a != "--json") {
+                return Err("expected metrics [--json]".into());
+            }
+            metrics::report(args.len() > 1)?;
+            Ok(0)
+        }
+        "run" | "research-check" | "eval" => {
+            let started = std::time::Instant::now();
+            let mut research = None;
+            let mut actual = None;
             let mut spec = PathBuf::from("SPEC.md");
             let mut base = "HEAD".to_string();
             let mut cmd: Option<String> = None;
@@ -152,17 +189,74 @@ fn run_cli() -> Result<i32, String> {
             while i < args.len() {
                 match args[i].as_str() {
                     "--spec" => spec = PathBuf::from(next_arg(&args, &mut i, "--spec")?),
-                    "--base" => base = next_arg(&args, &mut i, "--base")?,
-                    "--cmd" => cmd = Some(next_arg(&args, &mut i, "--cmd")?),
-                    "--skip-diff" => skip_diff = true,
-                    "--no-state" => no_state = true,
+                    "--base" if sub == "run" => base = next_arg(&args, &mut i, "--base")?,
+                    "--research" => {
+                        research = Some(PathBuf::from(next_arg(&args, &mut i, "--research")?))
+                    }
+                    "--actual" if sub != "research-check" => {
+                        actual = Some(PathBuf::from(next_arg(&args, &mut i, "--actual")?))
+                    }
+                    "--cmd" if sub == "run" => cmd = Some(next_arg(&args, &mut i, "--cmd")?),
+                    "--skip-diff" if sub == "run" => skip_diff = true,
+                    "--no-state" if sub == "run" => no_state = true,
                     "--json" => json_mode = true,
-                    other => return Err(format!("unknown flag for run: {other}")),
+                    other => return Err(format!("unknown flag for {sub}: {other}")),
                 }
                 i += 1;
             }
-            let (code, checks) = run_all(&spec, &base, cmd.as_deref(), skip_diff);
+
+            if (sub == "eval" || (sub == "run" && research.is_some())) && actual.is_none() {
+                return Err("provide --actual PATH for evaluation".into());
+            }
+            let with_evidence = sub != "run" || actual.is_some();
+            let mut checks = if sub == "run" {
+                run_all(
+                    &spec,
+                    &base,
+                    if with_evidence { None } else { cmd.as_deref() },
+                    skip_diff,
+                )
+                .1
+            } else {
+                vec![spec_check(&spec)]
+            };
+            if with_evidence {
+                let ledger = research.unwrap_or_else(|| PathBuf::from("RESEARCH.tsv"));
+                let output = actual.as_deref().filter(|_| cmd.is_some());
+                let result =
+                    evidence::prepare(&spec, &ledger, output, &mut checks).and_then(|baseline| {
+                        if let (Some(baseline), Some(path)) = (baseline, actual.as_deref()) {
+                            if let Some(command) = cmd.as_deref() {
+                                if compute_exit_code(&checks) != 0 {
+                                    return Ok(());
+                                }
+                                checks.push(checks::run_cmd(command));
+                                if compute_exit_code(&checks) != 0 {
+                                    return Ok(());
+                                }
+                            }
+                            evidence::observe(baseline, path, &mut checks)?;
+                        }
+                        Ok(())
+                    });
+                if let Err(detail) = result {
+                    checks.push(CheckResult {
+                        name: "evidence".into(),
+                        status: "error",
+                        detail,
+                        findings: vec![],
+                    });
+                }
+            }
+            let code = compute_exit_code(&checks);
+            if sub != "run" {
+                print_checks(&checks, code, json_mode);
+                return Ok(code);
+            }
             if !no_state {
+                if let Err(err) = metrics::record(code, started.elapsed().as_millis(), &checks) {
+                    eprintln!("warning: metrics unavailable: {err}");
+                }
                 let err_detail: String = checks
                     .iter()
                     .filter(|c| c.status == "fail" || c.status == "error")
@@ -488,6 +582,26 @@ fn run_cli() -> Result<i32, String> {
                 eprintln!("error: {out}");
             }
             Ok(code)
+        }
+        "dispatch" if args[1..].iter().any(|arg| arg == "--research") => {
+            let mut depth = None;
+            let mut json = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--research" if depth.is_none() => {
+                        depth = Some(next_arg(&args, &mut i, "--research")?)
+                    }
+                    "--json" => json = true,
+                    flag => return Err(format!("unexpected research dispatch flag: {flag}")),
+                }
+                i += 1;
+            }
+            println!(
+                "{}",
+                rsi::research_dispatch(&depth.ok_or("missing research depth")?, json)?
+            );
+            Ok(0)
         }
         "dispatch" => {
             let mut base = "HEAD".to_string();

@@ -35,12 +35,51 @@ Agent (agy / claude / opencode / gemini)
 
 | Stage | Focus | Gate / Tooling | Checkpoint |
 | :--- | :--- | :--- | :--- |
-| **1. Context & Spec** | Read wiki context, map blast radius, write `SPEC.md` + `CONSTRAINTS.md` | `adlc-gate blast-radius`, `adlc-gate spec-check` | Stop & confirm spec |
+| **1. Context & Spec** | Research open questions, map blast radius, write `SPEC.md` + `CONSTRAINTS.md` | `adlc-gate blast-radius`, `adlc-gate spec-check` | Stop & confirm spec |
 | **2. Plan & Slice** | Thin, verifiable slices in `PLAN.md` | `planning-and-task-breakdown` | Ask if scope exceeds spec |
 | **3. Build** | Incremental + TDD on isolated branch/worktree | `incremental-implementation`, `test-driven-development` | Small, focused commits |
 | **4. 3-Tier Verify** | Deterministic + **UX/UI journey review (frontend)** + security | `adlc-gate run`, bundled `ui-journey-review`, `adlc-gate security` | No faked/skipped gates |
 | **5. Review & Approval** | Fresh-context diff review vs `SPEC.md` + blast radius | `code-review-and-quality` | **Stop & ask human before merge** |
 | **6. Feedback Loop** | Record durable decisions & tighten drifted gates | `llm-wiki`, `wiki.py index && lint` | Ask before global sync |
+
+### Research before committing to a design
+
+Use the [research guide](skill/adlc-loop/references/research.md) inside Stage 1. For example, ask
+"Investigate whether two concurrent requests can create duplicate orders. Stop after the evidence and proposed test."
+For a full build, carry each decision through the spec, plan and verification. These are agent instructions.
+The Rust CLI checks spec structure and runs project checks. It does not assess source quality.
+
+### Try the full loop locally
+
+Build from this checkout. The example measures two dispatch outcomes with Python 3 and compares them to reviewed expectations. The CLI itself has no external dependencies.
+
+```sh
+cargo build --offline
+gate=target/debug/adlc-gate
+export ADLC_AGENT=demo
+"$gate" dispatch --research deep --json
+"$gate" research-check --spec examples/research/SPEC.md --research examples/research/RESEARCH.tsv
+mkdir -p .adlc
+"$gate" run --spec examples/research/SPEC.md --research examples/research/RESEARCH.tsv \
+  --cmd 'python3 examples/research/observe.py target/debug/adlc-gate > .adlc/demo.tsv' \
+  --actual .adlc/demo.tsv --json
+"$gate" metrics --json
+```
+
+Use `lessons --query "write races"` for prior work in ~/wiki/wiki, or pass `--wiki DIR` for another compiled wiki. Review the [file formats and feedback process](skill/adlc-loop/references/research.md#verification-contract) before applying this to a feature. Existing projects can keep using plain `run`.
+
+### Research, evaluation and feedback
+
+The Rust binary embeds three optional Python helpers. They need Python 3.9+ and its standard library. Existing Rust checks remain standalone. Keep .adlc private, including dashboard snapshots, cached sources, and model output.
+
+```sh
+mkdir -p .adlc
+adlc-gate research --question "How is research routed?" --source examples/research/SPEC.md --source examples/research/RESEARCH.tsv --offline --json > .adlc/report.json
+adlc-gate lessons --query "research" --json > .adlc/lessons.json
+adlc-gate dashboard
+```
+
+Use the [source guide](skill/adlc-loop/references/engine.md) for public HTTPS, search, wiki audits and optional parallel Ollama reviews. The [benchmark guide](skill/adlc-loop/references/benchmark.md) covers paired behavioral checks, the judge protocol and interpreting regressions. The offline console reads the latest comparison, metrics, research history and wiki matches. For the current evaluation snapshot use RESEARCH.tsv and .adlc/actual.tsv in the project root.
 
 ## Install
 
